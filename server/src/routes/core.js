@@ -1,0 +1,156 @@
+'use strict';
+const express = require('express');
+const crypto = require('crypto');
+const { db, rowToReport, publicUser, createAlert, logModeration } = require('../db');
+const { requireAuth, requireRole, requireNotRestricted } = require('../auth');
+const { emergencyFor, CITIES } = require('../services-data');
+const router = express.Router();
+
+const CATEGORIES = ['crime', 'accident', 'flooding', 'fire', 'scam', 'road', 'health', 'other'];
+const SEVERITIES = ['low', 'medium', 'high', 'critical'];
+const STATUSES = ['pending', 'verified', 'rejected'];
+
+function haversineKm(aLat, aLng, bLat, bLng) {
+  const R = 6371, dLat = (bLat - aLat) * Math.PI / 180, dLng = (bLng - aLng) * Math.PI / 180;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * Math.PI / 180) * Math.cos(bLat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+function validatePhotos(photos) {
+  if (photos === undefined) return [];
+  if (!Array.isArray(photos) || photos.length > 4) return null;
+  for (const p of photos) {
+    if (typeof p !== 'string' || !p.startsWith('data:image/')) return null;
+    if (p.length > 2800000) return null; // ~2 MB binary
+  }
+  return photos;
+}
+
+// --- Users ---
+router.get('/users/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
+router.patch('/users/me', requireAuth, (req, res) => {
+  const { name, bio, country, city } = req.body || {};
+  const u = req.user;
+  db.prepare('UPDATE users SET name=?, bio=?, country=?, city=? WHERE id=?').run(
+    name !== undefined ? String(name).trim() : u.name,
+    bio !== undefined ? String(bio) : (u.bio || ''),
+    country !== undefined ? String(country) : (u.country || ''),
+    city !== undefined ? String(city) : (u.city || ''), u.id);
+  res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(u.id)) });
+});
+router.get('/users/:id', requireAuth, (req, res) => {
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.params.id);
+  if (!u) return res.status(404).json({ error: 'not_found' });
+  res.json({ id: u.id, name: u.name, country: u.country || '', createdAt: u.created_at, role: u.role });
+});
+
+// --- Countries ---
+router.get('/countries', (req, res) => res.json({ countries: Object.keys(CITIES).map(c => ({ name: c, cities: CITIES[c] })) }));
+
+// --- Reports ---
+router.post('/reports', requireAuth, requireNotRestricted, (req, res) => {
+  const { title, category, description, country, city, location, severity, photos } = req.body || {};
+  if (!title || !category) return res.status(400).json({ error: 'missing_fields', detail: 'title and category are required' });
+  if (!CATEGORIES.includes(category)) return res.status(400).json({ error: 'invalid_category' });
+  if (severity && !SEVERITIES.includes(severity)) return res.status(400).json({ error: 'invalid_severity' });
+  const ph = validatePhotos(photos);
+  if (ph === null) return res.status(400).json({ error: 'invalid_photos', detail: 'Up to 4 photos, each a data URL under ~2 MB' });
+  const loc = location || {};
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  db.prepare(`INSERT INTO reports (id,author_id,title,category,description,country,city,lat,lng,address,severity,verification,photos,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.user.id, String(title).trim(), category, String(description || ''),
+    String(country || ''), String(city || ''), loc.lat ?? null, loc.lng ?? null, loc.address || '',
+    severity || 'medium', 'pending', JSON.stringify(ph), now, now);
+  const report = rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(id));
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_created', report });
+  res.status(201).json({ report });
+});
+
+router.get('/reports', (req, res) => {
+  const { country, category, status, q } = req.query;
+  const limit = Math.min(Math.max(parseInt(req.query.limit || '20', 10) || 20, 1), 100);
+  const offset = Math.max(parseInt(req.query.offset || '0', 10) || 0, 0);
+  const where = [], params = [];
+  if (country) { where.push('country=?'); params.push(country); }
+  if (category) { where.push('category=?'); params.push(category); }
+  if (status) { if (!STATUSES.includes(status)) return res.status(400).json({ error: 'invalid_status' }); where.push('verification=?'); params.push(status); }
+  if (q) { where.push('(title LIKE ? OR description LIKE ? OR city LIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+  const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const total = db.prepare(`SELECT COUNT(*) c FROM reports ${w}`).get(...params).c;
+  const rows = db.prepare(`SELECT * FROM reports ${w} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...params, limit, offset);
+  res.json({ reports: rows.map(rowToReport), total });
+});
+
+router.get('/reports/nearby', (req, res) => {
+  const lat = parseFloat(req.query.lat), lng = parseFloat(req.query.lng);
+  const radiusKm = parseFloat(req.query.radiusKm || '10');
+  if (Number.isNaN(lat) || Number.isNaN(lng)) return res.status(400).json({ error: 'missing_location', detail: 'lat and lng are required' });
+  const rows = db.prepare('SELECT * FROM reports WHERE lat IS NOT NULL AND lng IS NOT NULL ORDER BY created_at DESC LIMIT 500').all();
+  const reports = rows.map(rowToReport).filter(r => haversineKm(lat, lng, r.location.lat, r.location.lng) <= radiusKm);
+  res.json({ reports });
+});
+
+router.get('/reports/:id', (req, res) => {
+  const r = db.prepare('SELECT * FROM reports WHERE id=?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: 'not_found' });
+  const history = db.prepare('SELECT * FROM verification_history WHERE report_id=? ORDER BY created_at').all(r.id)
+    .map(h => ({ id: h.id, status: h.status, note: h.note, actorId: h.actor_id, createdAt: h.created_at }));
+  res.json({ report: { ...rowToReport(r), verificationHistory: history } });
+});
+
+router.post('/reports/:id/flag', requireAuth, (req, res) => {
+  const r = db.prepare('SELECT * FROM reports WHERE id=?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: 'not_found' });
+  const { reason } = req.body || {};
+  if (!reason) return res.status(400).json({ error: 'missing_fields', detail: 'reason is required' });
+  db.prepare('INSERT INTO flags (id,report_id,user_id,reason,status,created_at) VALUES (?,?,?,?,?,?)')
+    .run(crypto.randomUUID(), r.id, req.user.id, String(reason), 'open', new Date().toISOString());
+  res.json({ ok: true });
+});
+
+router.post('/reports/:id/verify', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
+  const r = db.prepare('SELECT * FROM reports WHERE id=?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: 'not_found' });
+  const { status, note } = req.body || {};
+  if (!['verified', 'rejected'].includes(status)) return res.status(400).json({ error: 'invalid_status' });
+  const now = new Date().toISOString();
+  db.prepare('UPDATE reports SET verification=?, updated_at=? WHERE id=?').run(status, now, r.id);
+  db.prepare('INSERT INTO verification_history (id,report_id,actor_id,status,note,created_at) VALUES (?,?,?,?,?,?)')
+    .run(crypto.randomUUID(), r.id, req.user.id, status, String(note || ''), now);
+  logModeration(req.user.id, status === 'verified' ? 'verify' : 'reject', 'report', r.id, String(note || ''));
+  createAlert(r.author_id, 'verification',
+    status === 'verified' ? 'Your report was verified' : 'Your report was rejected',
+    `"${r.title}" was ${status}. ${note || ''}`.trim(), 'report', r.id);
+  if (status === 'verified' && r.country) {
+    // Notify other users in the same country (capped) about the new verified report.
+    const others = db.prepare('SELECT id FROM users WHERE country=? AND id<>? AND confirmed=1 LIMIT 100').all(r.country, r.author_id);
+    for (const o of others) createAlert(o.id, 'new_report', `New verified report in ${r.country}`,
+      `"${r.title}" — ${r.city || r.country} (${r.severity})`, 'report', r.id);
+  }
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_verified', reportId: r.id, status });
+  res.json({ report: rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(r.id)) });
+});
+
+// --- Route safety ---
+router.get('/route-safety', (req, res) => {
+  const fromLat = parseFloat(req.query.fromLat), fromLng = parseFloat(req.query.fromLng);
+  const toLat = parseFloat(req.query.toLat), toLng = parseFloat(req.query.toLng);
+  if ([fromLat, fromLng, toLat, toLng].some(Number.isNaN)) return res.status(400).json({ error: 'missing_location' });
+  const buf = 0.15;
+  const minLat = Math.min(fromLat, toLat) - buf, maxLat = Math.max(fromLat, toLat) + buf;
+  const minLng = Math.min(fromLng, toLng) - buf, maxLng = Math.max(fromLng, toLng) + buf;
+  const rows = db.prepare(`SELECT * FROM reports WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+    ORDER BY created_at DESC LIMIT 200`).all(minLat, maxLat, minLng, maxLng);
+  const reports = rows.map(rowToReport);
+  const bySeverity = {}; for (const r of reports) bySeverity[r.severity] = (bySeverity[r.severity] || 0) + 1;
+  const summary = { total: reports.length, bySeverity,
+    level: reports.some(r => r.severity === 'critical') ? 'critical' : reports.some(r => r.severity === 'high') ? 'high' : reports.length ? 'moderate' : 'clear' };
+  res.json({ reports, summary });
+});
+
+// --- Services ---
+router.get('/services/nearby', (req, res) => {
+  const info = emergencyFor(req.query.country || '');
+  res.json({ emergencyNumbers: info.numbers, resources: info.resources });
+});
+
+module.exports = router;

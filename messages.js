@@ -1,106 +1,71 @@
-// Messaging UI: conversation list + thread, WS realtime with REST polling fallback.
-import { api, esc, timeAgo } from '../api.js';
-import { currentUser, isAuthed, friendlyError } from '../auth.js';
-import { onWsMessage } from '../ws.js';
-import { toast } from '../app.js';
+'use strict';
+const express = require('express');
+const crypto = require('crypto');
+const { db, publicUser } = require('../db');
+const { requireAuth, requireNotRestricted } = require('../auth');
+const router = express.Router();
 
-export async function renderMessages(el) {
-  if (!isAuthed()) {
-    el.innerHTML = `<div class="card auth-card"><h1>Messages</h1><p class="muted">Sign in to message other DOVECHEK members.</p><a class="btn btn-primary btn-block" href="#/auth">Sign in</a></div>`;
-    return;
-  }
-  el.innerHTML = `<div class="page-head"><h1>Messages</h1><p>Private messages with other community members.</p></div>
-    <div id="conv-list"><p class="muted">Loading conversations…</p></div>`;
-  const box = el.querySelector('#conv-list');
-  try {
-    const data = await api('/api/conversations');
-    const list = data.conversations || [];
-    if (!list.length) {
-      box.innerHTML = `<div class="empty"><strong>No conversations yet</strong><p>Start a conversation from another member's profile, or after reporting near them. Messages are private between you and the other person.</p></div>`;
-      return;
-    }
-    box.innerHTML = list.map(c => {
-      const other = c.otherUser || {};
-      return `<a href="#/messages/${esc(c.id)}" style="text-decoration:none;color:inherit"><article class="report-card">
-        <h3>${esc(other.name || 'DOVECHEK user')}</h3>
-        <p class="report-desc">${esc(c.lastMessage?.text || c.lastMessage || 'No messages yet')}</p>
-        <div class="report-meta">${timeAgo(c.updatedAt || c.lastMessage?.createdAt)}</div>
-      </article></a>`;
-    }).join('');
-  } catch (err) {
-    box.innerHTML = `<div class="empty"><strong>Conversations could not be loaded</strong><p>${esc(friendlyError(err))}</p></div>`;
-  }
+function isMember(conversationId, userId) {
+  return !!db.prepare('SELECT 1 FROM conversation_participants WHERE conversation_id=? AND user_id=?').get(conversationId, userId);
+}
+function convoView(c, meId) {
+  const other = db.prepare(`SELECT u.* FROM conversation_participants p JOIN users u ON u.id=p.user_id
+    WHERE p.conversation_id=? AND p.user_id<>? LIMIT 1`).get(c.id, meId);
+  const last = db.prepare('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1').get(c.id);
+  return { id: c.id, otherUser: other ? publicUser(other) : null,
+    lastMessage: last ? { id: last.id, text: last.text, senderId: last.sender_id, createdAt: last.created_at } : null,
+    updatedAt: c.updated_at };
 }
 
-export async function renderConversation(el, convId) {
-  if (!isAuthed()) {
-    el.innerHTML = `<div class="card auth-card"><h1>Messages</h1><p class="muted">Sign in to view this conversation.</p><a class="btn btn-primary btn-block" href="#/auth">Sign in</a></div>`;
-    return;
+router.get('/conversations', requireAuth, (req, res) => {
+  const rows = db.prepare(`SELECT c.* FROM conversations c JOIN conversation_participants p ON p.conversation_id=c.id
+    WHERE p.user_id=? ORDER BY c.updated_at DESC`).all(req.user.id);
+  res.json({ conversations: rows.map(c => convoView(c, req.user.id)) });
+});
+
+router.post('/conversations', requireAuth, requireNotRestricted, (req, res) => {
+  const { userId } = req.body || {};
+  if (!userId || userId === req.user.id) return res.status(400).json({ error: 'invalid_user' });
+  const other = db.prepare('SELECT * FROM users WHERE id=?').get(userId);
+  if (!other) return res.status(404).json({ error: 'not_found' });
+  // Idempotent: reuse an existing 1:1 conversation.
+  const existing = db.prepare(`SELECT c.id FROM conversations c
+    JOIN conversation_participants p1 ON p1.conversation_id=c.id AND p1.user_id=?
+    JOIN conversation_participants p2 ON p2.conversation_id=c.id AND p2.user_id=?
+    LIMIT 1`).get(req.user.id, userId);
+  if (existing) return res.json({ conversation: convoView(db.prepare('SELECT * FROM conversations WHERE id=?').get(existing.id), req.user.id) });
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  db.prepare('INSERT INTO conversations (id,created_at,updated_at) VALUES (?,?,?)').run(id, now, now);
+  db.prepare('INSERT INTO conversation_participants (conversation_id,user_id) VALUES (?,?)').run(id, req.user.id);
+  db.prepare('INSERT INTO conversation_participants (conversation_id,user_id) VALUES (?,?)').run(id, userId);
+  res.json({ conversation: convoView(db.prepare('SELECT * FROM conversations WHERE id=?').get(id), req.user.id) });
+});
+
+router.get('/conversations/:id/messages', requireAuth, (req, res) => {
+  if (!isMember(req.params.id, req.user.id)) return res.status(403).json({ error: 'forbidden' });
+  const limit = Math.min(Math.max(parseInt(req.query.limit || '50', 10) || 50, 1), 100);
+  let rows;
+  if (req.query.before) {
+    rows = db.prepare('SELECT * FROM messages WHERE conversation_id=? AND created_at<? ORDER BY created_at DESC LIMIT ?')
+      .all(req.params.id, req.query.before, limit);
+  } else {
+    rows = db.prepare('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT ?').all(req.params.id, limit);
   }
-  const me = currentUser() || {};
-  el.innerHTML = `
-    <a href="#/messages">&larr; All messages</a>
-    <div class="card" style="margin-top:12px">
-      <h2 id="conv-title">Conversation</h2>
-      <div class="msg-list" id="msg-list"><p class="muted">Loading messages…</p></div>
-      <form class="composer" id="msg-form">
-        <input id="msg-input" placeholder="Write a message…" maxlength="2000" autocomplete="off">
-        <button class="btn btn-primary" type="submit">Send</button>
-      </form>
-      <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn btn-outline btn-sm" type="button" id="call-audio">Audio call</button>
-        <button class="btn btn-outline btn-sm" type="button" id="call-video">Video call</button>
-      </div>
-    </div>`;
-  const list = el.querySelector('#msg-list');
-  let otherUserId = null;
+  rows.reverse();
+  res.json({ messages: rows.map(m => ({ id: m.id, conversationId: m.conversation_id, senderId: m.sender_id, text: m.text, createdAt: m.created_at })) });
+});
 
-  async function loadMessages() {
-    try {
-      const data = await api(`/api/conversations/${encodeURIComponent(convId)}/messages?limit=50`);
-      const msgs = data.messages || [];
-      const other = data.otherUser || data.conversation?.otherUser;
-      if (other) {
-        otherUserId = other.id;
-        el.querySelector('#conv-title').textContent = other.name || 'Conversation';
-      }
-      if (!msgs.length) { list.innerHTML = '<p class="muted">No messages yet — say hello.</p>'; return; }
-      list.innerHTML = msgs.map(m => {
-        const mine = m.senderId === me.id || m.sender?.id === me.id;
-        return `<div class="msg-bubble ${mine ? 'me' : 'them'}">${esc(m.text)}<div class="msg-time">${timeAgo(m.createdAt)}</div></div>`;
-      }).join('');
-      list.scrollTop = list.scrollHeight;
-    } catch (err) {
-      list.innerHTML = `<p class="muted">Messages could not be loaded. ${esc(friendlyError(err))}</p>`;
-    }
-  }
-  await loadMessages();
+router.post('/conversations/:id/messages', requireAuth, requireNotRestricted, (req, res) => {
+  if (!isMember(req.params.id, req.user.id)) return res.status(403).json({ error: 'forbidden' });
+  const { text } = req.body || {};
+  if (!text || !String(text).trim()) return res.status(400).json({ error: 'missing_fields', detail: 'text is required' });
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  db.prepare('INSERT INTO messages (id,conversation_id,sender_id,text,created_at) VALUES (?,?,?,?,?)')
+    .run(id, req.params.id, req.user.id, String(text), now);
+  db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(now, req.params.id);
+  const msg = { id, conversationId: req.params.id, senderId: req.user.id, text: String(text), createdAt: now };
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'message', message: msg }, req.params.id);
+  res.status(201).json({ message: msg });
+});
 
-  // Realtime via WS; poll every 10s as a fallback.
-  const off = onWsMessage((d) => {
-    if ((d.type === 'message' || d.type === 'message.new') && (d.conversationId === convId || d.message?.conversationId === convId)) loadMessages();
-  });
-  const poll = setInterval(() => { if (document.body.contains(list)) loadMessages(); else { clearInterval(poll); off(); } }, 10000);
-
-  el.querySelector('#msg-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = el.querySelector('#msg-input');
-    const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-    try {
-      await api(`/api/conversations/${encodeURIComponent(convId)}/messages`, { method: 'POST', body: { text } });
-      await loadMessages();
-    } catch (err) { toast(friendlyError(err)); input.value = text; }
-  });
-
-  async function startCall(kind) {
-    if (!otherUserId) { toast('The other person could not be identified for a call.'); return; }
-    try {
-      const data = await api('/api/calls', { method: 'POST', body: { calleeId: otherUserId, kind } });
-      location.hash = '#/call/' + (data.call?.id || data.id);
-    } catch (err) { toast(friendlyError(err)); }
-  }
-  el.querySelector('#call-audio').addEventListener('click', () => startCall('audio'));
-  el.querySelector('#call-video').addEventListener('click', () => startCall('video'));
-}
+module.exports = router;

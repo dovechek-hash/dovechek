@@ -1,187 +1,78 @@
-// Audio/video call UI — WebRTC via /api/calls + WS signalling, polling fallback.
-// Contract rules honoured: queue ICE candidates arriving before the remote
-// description is set; show "connected" ONLY on connectionstatechange === "connected".
-import { api, esc } from '../api.js';
-import { currentUser, friendlyError } from '../auth.js';
-import { onWsMessage, wsSend } from '../ws.js';
-import { toast } from '../app.js';
+'use strict';
+const express = require('express');
+const crypto = require('crypto');
+const { db } = require('../db');
+const { requireAuth } = require('../auth');
+const router = express.Router();
 
-let pc = null, localStream = null, pollTimer = null, lastSeq = 0, remoteDescSet = false;
-let queuedCandidates = [];
-let callEnded = false;
+const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turns:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+];
 
-function cleanupCall() {
-  callEnded = true;
-  clearInterval(pollTimer);
-  if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
-  if (pc) { try { pc.close(); } catch { /* ignore */ } pc = null; }
-  remoteDescSet = false; queuedCandidates = []; lastSeq = 0;
+function callView(c) {
+  return { id: c.id, callerId: c.caller_id, calleeId: c.callee_id, kind: c.kind, status: c.status, createdAt: c.created_at, updatedAt: c.updated_at };
+}
+function getCall(req, res) {
+  const c = db.prepare('SELECT * FROM calls WHERE id=?').get(req.params.id);
+  if (!c) { res.status(404).json({ error: 'not_found' }); return null; }
+  if (c.caller_id !== req.user.id && c.callee_id !== req.user.id) { res.status(403).json({ error: 'forbidden' }); return null; }
+  return c;
 }
 
-export async function renderCall(el, callId) {
-  cleanupCall();
-  callEnded = false;
-  const me = currentUser() || {};
-  el.innerHTML = `
-    <div class="page-head"><h1>Call</h1><p>Audio and video calls are peer-to-peer. If the connection cannot be established, you will see a plain-language explanation — not a silent failure.</p></div>
-    <div class="call-stage">
-      <div class="call-videos">
-        <div><p class="small" style="color:#c7d3e4">You</p><video id="local-video" autoplay muted playsinline></video></div>
-        <div><p class="small" style="color:#c7d3e4">Other person</p><video id="remote-video" autoplay playsinline></video></div>
-      </div>
-      <p class="call-status" id="call-status">Connecting…</p>
-      <p class="small" id="call-detail" style="color:#c7d3e4">Setting up a secure connection.</p>
-      <div class="call-controls">
-        <button class="btn btn-navy" type="button" id="mute-btn" title="Mute microphone">🎙️</button>
-        <button class="btn btn-danger" type="button" id="end-btn" title="End call">✕</button>
-      </div>
-    </div>
-    <p class="small muted" style="margin-top:12px">Your browser will ask for microphone (and camera for video calls) permission. DOVECHEK does not record calls.</p>`;
+router.get('/calls/ice', requireAuth, (req, res) => res.json({ iceServers: ICE_SERVERS }));
 
-  const statusEl = el.querySelector('#call-status');
-  const detailEl = el.querySelector('#call-detail');
-  const localVideo = el.querySelector('#local-video');
-  const remoteVideo = el.querySelector('#remote-video');
+router.post('/calls', requireAuth, (req, res) => {
+  const { calleeId, kind } = req.body || {};
+  if (!calleeId || calleeId === req.user.id) return res.status(400).json({ error: 'invalid_user' });
+  if (kind && !['audio', 'video'].includes(kind)) return res.status(400).json({ error: 'invalid_kind' });
+  const callee = db.prepare('SELECT * FROM users WHERE id=?').get(calleeId);
+  if (!callee) return res.status(404).json({ error: 'not_found' });
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  db.prepare('INSERT INTO calls (id,caller_id,callee_id,kind,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
+    .run(id, req.user.id, calleeId, kind || 'audio', 'ringing', now, now);
+  const call = callView(db.prepare('SELECT * FROM calls WHERE id=?').get(id));
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'call_incoming', call });
+  res.status(201).json({ call });
+});
 
-  function setStatus(text, cls, detail) {
-    statusEl.textContent = text;
-    statusEl.className = 'call-status' + (cls ? ' ' + cls : '');
-    if (detail) detailEl.textContent = detail;
-  }
+router.get('/calls/:id', requireAuth, (req, res) => {
+  const c = getCall(req, res); if (!c) return;
+  res.json({ call: callView(c) });
+});
 
-  // 1. Load call state + ICE servers.
-  let call, iceServers;
-  try {
-    const callData = await api('/api/calls/' + encodeURIComponent(callId));
-    call = callData.call || callData;
-    const ice = await api('/api/calls/ice');
-    iceServers = ice.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
-  } catch (err) {
-    setStatus('Call unavailable', 'failed', friendlyError(err));
-    return;
-  }
-  const kind = call.kind || 'audio';
-  const isCaller = call.callerId === me.id || call.caller?.id === me.id;
-
-  // 2. Local media.
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: kind === 'video' });
-    localVideo.srcObject = localStream;
-    if (kind === 'audio') localVideo.style.display = 'none';
-  } catch {
-    setStatus('Microphone unavailable', 'failed', 'Your browser blocked the microphone (or no microphone was found). Allow microphone access and try again — the call cannot start without it.');
-    return;
-  }
-
-  // 3. Peer connection.
-  pc = new RTCPeerConnection({ iceServers });
-  localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
-  pc.ontrack = (e) => { remoteVideo.srcObject = e.streams[0]; };
-
-  async function flushQueuedCandidates() {
-    if (!remoteDescSet) return;
-    for (const c of queuedCandidates) {
-      try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch (err) { console.warn('Queued ICE candidate rejected', err); }
-    }
-    queuedCandidates = [];
-  }
-  async function handleSignal(type, payload) {
-    if (!pc || callEnded) return;
-    try {
-      if (type === 'offer' || type === 'answer') {
-        await pc.setRemoteDescription(new RTCSessionDescription(payload));
-        remoteDescSet = true;
-        await flushQueuedCandidates();
-        if (type === 'offer') {
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          await sendSignal('answer', answer);
-        }
-      } else if (type === 'candidate' || type === 'ice-candidate') {
-        const cand = payload.candidate || payload;
-        if (!cand) return;
-        if (!remoteDescSet) { queuedCandidates.push(cand); return; } // queue until remote description is set
-        await pc.addIceCandidate(new RTCIceCandidate(cand));
-      } else if (type === 'end' || type === 'decline') {
-        endCall('The other person ended the call.');
-      }
-    } catch (err) { console.warn('Signal handling failed', err); }
-  }
-  async function sendSignal(type, payload) {
-    // The server's WS endpoint is receive-only (no inbound message handler);
-    // REST POST is the delivery path, and the server then broadcasts call_signal.
-    wsSend({ type: 'call_signal', callId, signalType: type, payload });
-    try { await api(`/api/calls/${encodeURIComponent(callId)}/signal`, { method: 'POST', body: { type, payload } }); } catch { /* WS may have delivered it */ }
-  }
-  pc.onicecandidate = (e) => { if (e.candidate) sendSignal('candidate', { candidate: e.candidate }); };
-  pc.onconnectionstatechange = () => {
-    if (!pc) return;
-    const s = pc.connectionState;
-    if (s === 'connected') setStatus('Connected', 'connected', 'You are now connected. Speak normally.');
-    else if (s === 'connecting') setStatus('Connecting…', '', 'Establishing a secure peer-to-peer connection.');
-    else if (s === 'failed') setStatus('Connection failed', 'failed', 'The call could not connect. This is often a network or firewall issue — try again, or switch to a different network. Your messages still work.');
-    else if (s === 'disconnected') setStatus('Connection lost', 'failed', 'The connection dropped. It will try to recover — if it does not, end the call and try again.');
-    else if (s === 'closed') setStatus('Call ended', '', '');
-  };
-  pc.oniceconnectionstatechange = () => {
-    if (pc && pc.iceConnectionState === 'failed') setStatus('Connection failed', 'failed', 'The call could not connect (network/firewall). Try again on a different network.');
-  };
-
-  // 4. Caller creates the offer; callee answers when the offer arrives.
-  if (isCaller) {
-    try {
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      await sendSignal('offer', offer);
-      setStatus('Ringing…', '', 'Waiting for the other person to answer.');
-    } catch (err) {
-      setStatus('Call failed', 'failed', 'The call could not be started. ' + friendlyError(err));
-    }
-  } else {
-    setStatus('Waiting for the caller…', '', 'The caller is setting up the connection.');
-  }
-
-  // 5. Signalling: WS first, polling fallback.
-  // Backend broadcasts {type:'call_signal', signal:{seq, callId, senderId, type, payload}}
-  // and {type:'call_update', call:{id, status, ...}} to both participants — so ignore
-  // our own echoed signals (senderId === me.id) in both paths.
-  const off = onWsMessage((d) => {
-    if (d.type === 'call_signal' && d.signal && d.signal.callId === callId && d.signal.senderId !== me.id) {
-      handleSignal(d.signal.type, d.signal.payload);
-    }
-    if (d.type === 'call_update' && d.call && d.call.id === callId && ['ended', 'declined'].includes(d.call.status)) {
-      endCall('The other person ended the call.');
-    }
-  });
-  pollTimer = setInterval(async () => {
-    if (callEnded || !document.body.contains(el)) { clearInterval(pollTimer); off(); return; }
-    try {
-      const data = await api(`/api/calls/${encodeURIComponent(callId)}/signals?after=${lastSeq}`);
-      for (const s of data.signals || []) {
-        lastSeq = Math.max(lastSeq, s.seq ?? lastSeq + 1);
-        if (s.senderId === me.id) continue;
-        await handleSignal(s.type, s.payload);
-      }
-    } catch { /* polling is best-effort; WS may still deliver */ }
-  }, 2500);
-
-  let muted = false;
-  el.querySelector('#mute-btn').addEventListener('click', (e) => {
-    muted = !muted;
-    localStream?.getAudioTracks().forEach(t => { t.enabled = !muted; });
-    e.currentTarget.textContent = muted ? '🔇' : '🎙️';
-    toast(muted ? 'Microphone muted.' : 'Microphone on.');
-  });
-
-  async function endCall(msg) {
-    if (callEnded) return;
-    cleanupCall(); off();
-    setStatus('Call ended', '', msg || '');
-    toast(msg || 'Call ended.');
-    setTimeout(() => { if (document.body.contains(el)) location.hash = '#/messages'; }, 1200);
-  }
-  el.querySelector('#end-btn').addEventListener('click', async () => {
-    try { await api(`/api/calls/${encodeURIComponent(callId)}/end`, { method: 'POST' }); } catch { /* ignore */ }
-    endCall('Call ended.');
-  });
+function transition(req, res, to, allowedFrom) {
+  const c = getCall(req, res); if (!c) return;
+  if (!allowedFrom.includes(c.status)) return res.status(400).json({ error: 'invalid_state', detail: `Call is ${c.status}` });
+  db.prepare('UPDATE calls SET status=?, updated_at=? WHERE id=?').run(to, new Date().toISOString(), c.id);
+  const call = callView(db.prepare('SELECT * FROM calls WHERE id=?').get(c.id));
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'call_update', call });
+  res.json({ call });
 }
+router.post('/calls/:id/accept', requireAuth, (req, res) => transition(req, res, 'active', ['ringing']));
+router.post('/calls/:id/decline', requireAuth, (req, res) => transition(req, res, 'declined', ['ringing']));
+router.post('/calls/:id/end', requireAuth, (req, res) => transition(req, res, 'ended', ['ringing', 'active']));
+
+router.post('/calls/:id/signal', requireAuth, (req, res) => {
+  const c = getCall(req, res); if (!c) return;
+  if (!['ringing', 'active'].includes(c.status)) return res.status(400).json({ error: 'invalid_state' });
+  const { type, payload } = req.body || {};
+  if (!type) return res.status(400).json({ error: 'missing_fields', detail: 'type is required' });
+  const now = new Date().toISOString();
+  const info = db.prepare('INSERT INTO call_signals (call_id,sender_id,type,payload,created_at) VALUES (?,?,?,?,?)')
+    .run(c.id, req.user.id, String(type), JSON.stringify(payload ?? {}), now);
+  const signal = { seq: info.lastInsertRowid, callId: c.id, senderId: req.user.id, type: String(type), payload: payload ?? {}, createdAt: now };
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'call_signal', signal });
+  res.status(201).json({ signal });
+});
+
+router.get('/calls/:id/signals', requireAuth, (req, res) => {
+  const c = getCall(req, res); if (!c) return;
+  const after = parseInt(req.query.after || '0', 10) || 0;
+  const rows = db.prepare('SELECT * FROM call_signals WHERE call_id=? AND id>? ORDER BY id LIMIT 100').all(c.id, after);
+  res.json({ signals: rows.map(s => ({ seq: s.id, callId: s.call_id, senderId: s.sender_id, type: s.type, payload: JSON.parse(s.payload || '{}'), createdAt: s.created_at })) });
+});
+
+module.exports = router;

@@ -1,41 +1,63 @@
-// Shared WebSocket client for messages, call signalling and live updates.
-// REST polling fallbacks exist in each view; the socket is best-effort.
-import { getToken, API_BASE } from './api.js';
+'use strict';
+// WebSocket at /ws — Bearer token auth (query ?token= or Authorization header).
+// Broadcasts: messages, call signals/updates, live updates, report events.
+const { WebSocketServer } = require('ws');
+const { lookupUserByToken } = require('./auth');
+const { db } = require('./db');
 
-let ws = null;
-const listeners = new Set();
-let reconnectTimer = null;
+const clients = new Map(); // userId -> Set<ws>
 
-export function onWsMessage(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+function attach(server) {
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    let url;
+    try { url = new URL(req.url, 'http://localhost'); } catch { socket.destroy(); return; }
+    if (url.pathname !== '/ws') { socket.destroy(); return; }
+    const token = url.searchParams.get('token') || (req.headers.authorization || '').replace(/^Bearer /i, '');
+    const user = lookupUserByToken(token);
+    if (!user) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.userId = user.id;
+      if (!clients.has(user.id)) clients.set(user.id, new Set());
+      clients.get(user.id).add(ws);
+      ws.send(JSON.stringify({ type: 'connected', userId: user.id }));
+      ws.on('close', () => { const s = clients.get(user.id); if (s) { s.delete(ws); if (!s.size) clients.delete(user.id); } });
+      ws.on('error', () => {});
+    });
+  });
 
-export function wsUrl() {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  if (API_BASE) { const u = new URL(API_BASE, location.href); return (u.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + u.host + '/ws'; }
-  return proto + '//' + location.host + '/ws';
-}
+  function sendTo(userId, payload) {
+    const set = clients.get(userId);
+    if (!set) return;
+    const data = JSON.stringify(payload);
+    for (const ws of set) if (ws.readyState === 1) ws.send(data);
+  }
+  function broadcastAll(payload) {
+    const data = JSON.stringify(payload);
+    for (const set of clients.values()) for (const ws of set) if (ws.readyState === 1) ws.send(data);
+  }
 
-export function connectWs() {
-  const token = getToken();
-  if (!token) return;
-  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
-  try {
-    ws = new WebSocket(wsUrl() + '?token=' + encodeURIComponent(token));
-  } catch { return; }
-  ws.onmessage = (ev) => {
-    let data; try { data = JSON.parse(ev.data); } catch { return; }
-    listeners.forEach(fn => { try { fn(data); } catch (e) { console.error(e); } });
+  // Global broadcast hook used by REST routes.
+  // payload.type decides routing: message/call_* go to the relevant participants,
+  // live/report events go to everyone connected.
+  global.__dovechekBroadcast = (payload, conversationId) => {
+    try {
+      if (payload.type === 'message' && conversationId) {
+        const parts = db.prepare('SELECT user_id FROM conversation_participants WHERE conversation_id=?').all(conversationId);
+        for (const p of parts) sendTo(p.user_id, payload);
+        return;
+      }
+      if (payload.type === 'call_incoming' && payload.call) { sendTo(payload.call.calleeId, payload); return; }
+      if ((payload.type === 'call_update' || payload.type === 'call_signal') && (payload.call || payload.signal)) {
+        const call = payload.call || db.prepare('SELECT * FROM calls WHERE id=?').get(payload.signal.callId);
+        // call_update carries a callView ({callerId/calleeId}); call_signal falls
+        // back to the DB row ({caller_id/callee_id}). Accept both shapes.
+        if (call) { sendTo(call.caller_id || call.callerId, payload); sendTo(call.callee_id || call.calleeId, payload); }
+        return;
+      }
+      broadcastAll(payload);
+    } catch (e) { console.error('[ws] broadcast error:', e.message); }
   };
-  ws.onclose = () => {
-    ws = null;
-    clearTimeout(reconnectTimer);
-    if (getToken()) reconnectTimer = setTimeout(connectWs, 5000);
-  };
-  ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
+  return wss;
 }
-
-export function wsSend(obj) {
-  if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(obj)); return true; }
-  return false;
-}
-export function wsConnected() { return !!(ws && ws.readyState === WebSocket.OPEN); }
-export function disconnectWs() { clearTimeout(reconnectTimer); if (ws) { try { ws.close(); } catch { /* ignore */ } ws = null; } }
+module.exports = { attach };

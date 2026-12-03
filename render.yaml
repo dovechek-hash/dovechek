@@ -1,0 +1,34 @@
+# DOVECHEK — Render Blueprint
+# Deploy this file with "New Blueprint" in the Render dashboard after
+# pushing this folder to a GitHub repo. It creates the web service and
+# the persistent disk in one go. Secrets (SMTP_*) are set in the
+# dashboard afterwards — never commit them here.
+services:
+  - type: web
+    name: dovechek
+    runtime: node
+    plan: starter
+    buildCommand: npm install --prefix server
+    startCommand: npm start --prefix server
+    healthCheckPath: /api/health
+    disk:
+      name: dovechek-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DEV_MODE
+        value: "0"
+      - key: DATA_DIR
+        value: /data
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        value: DOVECHEK <noreply@dovechek.com>

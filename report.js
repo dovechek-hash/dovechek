@@ -1,0 +1,238 @@
+// Report view: submit a report (up to 4 photos as base64), route safety checker,
+// nearby emergency services, and the single-report detail page.
+import { api, COUNTRIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo } from '../api.js';
+import { isAuthed, friendlyError } from '../auth.js';
+import { toast } from '../app.js';
+
+const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+let picker = null, pickerMarker = null;
+
+function destroyPicker() { if (picker) { try { picker.remove(); } catch { /* ignore */ } picker = null; pickerMarker = null; } }
+
+function cityOptions(country) {
+  return (COUNTRIES[country] || []).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+}
+
+export async function renderReport(el) {
+  destroyPicker();
+  el.innerHTML = `
+    <div class="page-head"><h1>Report something</h1><p>Share what you saw so others can check before they go. Reports start as <strong>pending</strong> and are reviewed by moderators.</p></div>
+    ${isAuthed() ? '' : `<div class="notice-box">You need an account to submit a report. <a href="#/auth">Sign in or create an account</a> — it takes a minute.</div>`}
+    <div class="grid grid-2" style="align-items:start">
+      <form class="card" id="report-form" novalidate>
+        <h2>New report</h2>
+        <div id="form-error" class="error-box hidden"></div>
+        <div class="field"><label for="r-title">Title *</label>
+          <input id="r-title" required maxlength="120" placeholder="e.g. Flooding on Allen Avenue after heavy rain"></div>
+        <div class="field-row">
+          <div class="field"><label for="r-category">Category *</label>
+            <select id="r-category">${CATEGORIES.map(c => `<option value="${c}">${c[0].toUpperCase() + c.slice(1)}</option>`).join('')}</select></div>
+          <div class="field"><label for="r-severity">Severity *</label>
+            <select id="r-severity">${SEVERITIES.map(s => `<option value="${s}">${s[0].toUpperCase() + s.slice(1)}</option>`).join('')}</select></div>
+        </div>
+        <div class="field"><label for="r-desc">Description *</label>
+          <textarea id="r-desc" required maxlength="2000" placeholder="What happened, when, and what should people watch out for?"></textarea></div>
+        <div class="field-row">
+          <div class="field"><label for="r-country">Country *</label>
+            <select id="r-country"><option value="">Select a country</option>${Object.keys(COUNTRIES).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></div>
+          <div class="field"><label for="r-city">City *</label>
+            <select id="r-city"><option value="">Select a country first</option></select></div>
+        </div>
+        <div class="field"><label>Location on the map</label>
+          <div class="map-wrap"><div id="map-picker"></div></div>
+          <p class="hint">Tap the map to drop a pin where it happened. You can also type an address below.</p></div>
+        <div class="field"><label for="r-address">Address / landmark</label>
+          <input id="r-address" maxlength="200" placeholder="e.g. Allen Avenue, Ikeja"></div>
+        <div class="field-row">
+          <div class="field"><label for="r-lat">Latitude</label><input id="r-lat" inputmode="decimal" placeholder="e.g. 6.6018"></div>
+          <div class="field"><label for="r-lng">Longitude</label><input id="r-lng" inputmode="decimal" placeholder="e.g. 3.3515"></div>
+        </div>
+        <div class="field"><label for="r-photos">Photos (up to 4, max 2 MB each)</label>
+          <input id="r-photos" type="file" accept="image/*" multiple>
+          <p class="hint">Photos help moderators verify your report. Only share photos you have the right to share — do not include faces of people who have not consented, or graphic content.</p>
+          <div class="photo-grid" id="photo-preview"></div></div>
+        <button class="btn btn-primary btn-block" type="submit" id="submit-btn">Submit report</button>
+      </form>
+
+      <div>
+        <section class="card" style="margin-bottom:14px">
+          <h2>Route safety checker</h2>
+          <p class="muted small">Enter a start and destination. We check for reports along the route.</p>
+          <div class="field"><label for="rs-from">From (lat, lng)</label><input id="rs-from" placeholder="e.g. 6.5244, 3.3792"></div>
+          <div class="field"><label for="rs-to">To (lat, lng)</label><input id="rs-to" placeholder="e.g. 6.6018, 3.3515"></div>
+          <button class="btn btn-navy btn-block" type="button" id="rs-check">Check route safety</button>
+          <div id="rs-results" style="margin-top:14px"></div>
+        </section>
+        <section class="card">
+          <h2>Nearby emergency services</h2>
+          <p class="muted small">Official emergency numbers for the country you select above.</p>
+          <div id="services-box"><p class="muted">Select a country in the report form to see its emergency numbers.</p></div>
+        </section>
+      </div>
+    </div>`;
+
+  const form = el.querySelector('#report-form');
+  const countrySel = el.querySelector('#r-country');
+  const citySel = el.querySelector('#r-city');
+  const latInput = el.querySelector('#r-lat');
+  const lngInput = el.querySelector('#r-lng');
+  const addressInput = el.querySelector('#r-address');
+  const servicesBox = el.querySelector('#services-box');
+  let photos = []; // base64 data URLs
+
+  countrySel.addEventListener('change', async () => {
+    citySel.innerHTML = countrySel.value ? cityOptions(countrySel.value) : '<option value="">Select a country first</option>';
+    if (!countrySel.value) { servicesBox.innerHTML = '<p class="muted">Select a country in the report form to see its emergency numbers.</p>'; return; }
+    servicesBox.innerHTML = '<p class="muted">Loading emergency numbers…</p>';
+    try {
+      const data = await api('/api/services/nearby?country=' + encodeURIComponent(countrySel.value), { auth: false });
+      renderServices(data, countrySel.value);
+    } catch {
+      renderServices({ emergencyNumbers: EMERGENCY_FALLBACK[countrySel.value] || [] }, countrySel.value, true);
+    }
+  });
+
+  function renderServices(data, country, fallback = false) {
+    const nums = data.emergencyNumbers || [];
+    const resources = data.resources || [];
+    servicesBox.innerHTML = `
+      ${fallback ? '<p class="small muted">Live service lookup was unavailable — showing official emergency numbers.</p>' : ''}
+      ${nums.length ? `<dl class="kv">${nums.map(n => `<dt>${esc(n.label || 'Emergency')}</dt><dd><a href="tel:${esc(String(n.number).replace(/[^0-9+]/g, ''))}">${esc(n.number)}</a></dd>`).join('')}</dl>` : '<p class="muted">No emergency numbers listed for ' + esc(country) + '.</p>'}
+      ${resources.length ? '<h3 style="margin-top:14px">Resources</h3><ul>' + resources.map(r => `<li><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.label || r.url)}</a></li>`).join('') + '</ul>' : ''}`;
+  }
+
+  // Map picker
+  function initPicker() {
+    if (typeof L === 'undefined') {
+      el.querySelector('#map-picker').innerHTML = '<p style="padding:20px" class="muted">Map picker unavailable — you can still enter latitude and longitude manually.</p>';
+      return;
+    }
+    destroyPicker();
+    picker = L.map('map-picker').setView([20, 0], 2);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(picker);
+    picker.on('click', (e) => {
+      latInput.value = e.latlng.lat.toFixed(5);
+      lngInput.value = e.latlng.lng.toFixed(5);
+      if (pickerMarker) pickerMarker.setLatLng(e.latlng);
+      else pickerMarker = L.marker(e.latlng).addTo(picker);
+    });
+    setTimeout(() => picker && picker.invalidateSize(), 80);
+  }
+  initPicker();
+
+  // Photos: preview + size check, stored as base64 data URLs.
+  const photoInput = el.querySelector('#r-photos');
+  const preview = el.querySelector('#photo-preview');
+  photoInput.addEventListener('change', () => {
+    const files = [...photoInput.files].slice(0, 4);
+    if (photoInput.files.length > 4) toast('Only the first 4 photos will be used.');
+    photos = [];
+    preview.innerHTML = '';
+    files.forEach((file) => {
+      if (file.size > MAX_PHOTO_BYTES) { toast(`"${file.name}" is over 2 MB and was skipped.`); return; }
+      if (!file.type.startsWith('image/')) { toast(`"${file.name}" is not an image and was skipped.`); return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        photos.push(reader.result);
+        const idx = photos.length - 1;
+        const div = document.createElement('div');
+        div.className = 'photo-thumb';
+        div.innerHTML = `<img src="${esc(reader.result)}" alt="Photo ${idx + 1}"><button type="button" aria-label="Remove photo ${idx + 1}">&times;</button>`;
+        div.querySelector('button').addEventListener('click', () => { photos.splice(photos.indexOf(reader.result), 1); div.remove(); });
+        preview.appendChild(div);
+      };
+      reader.readAsDataURL(file);
+    });
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = el.querySelector('#form-error');
+    errBox.classList.add('hidden');
+    if (!isAuthed()) { errBox.textContent = 'Please sign in first to submit a report.'; errBox.classList.remove('hidden'); location.hash = '#/auth'; return; }
+    const title = el.querySelector('#r-title').value.trim();
+    const description = el.querySelector('#r-desc').value.trim();
+    const country = countrySel.value, city = citySel.value;
+    if (!title || !description || !country || !city) {
+      errBox.textContent = 'Please fill in the title, description, country and city.'; errBox.classList.remove('hidden'); return;
+    }
+    const lat = parseFloat(latInput.value), lng = parseFloat(lngInput.value);
+    const btn = el.querySelector('#submit-btn');
+    btn.disabled = true; btn.textContent = 'Submitting…';
+    try {
+      const data = await api('/api/reports', { method: 'POST', body: {
+        title, category: el.querySelector('#r-category').value,
+        description, country, city,
+        location: { lat: Number.isFinite(lat) ? lat : null, lng: Number.isFinite(lng) ? lng : null, address: addressInput.value.trim() },
+        severity: el.querySelector('#r-severity').value,
+        photos,
+      } });
+      toast('Report submitted — it is pending moderator review.');
+      location.hash = '#/report/' + (data.report?.id || '');
+    } catch (err) {
+      errBox.textContent = friendlyError(err); errBox.classList.remove('hidden');
+    } finally { btn.disabled = false; btn.textContent = 'Submit report'; }
+  });
+
+  // Route safety checker
+  el.querySelector('#rs-check').addEventListener('click', async () => {
+    const box = el.querySelector('#rs-results');
+    const parse = (s) => { const [a, b] = String(s || '').split(',').map(x => parseFloat(x.trim())); return [a, b]; };
+    const [fromLat, fromLng] = parse(el.querySelector('#rs-from').value);
+    const [toLat, toLng] = parse(el.querySelector('#rs-to').value);
+    if (![fromLat, fromLng, toLat, toLng].every(Number.isFinite)) {
+      box.innerHTML = '<p class="error-box" style="margin:0">Enter both points as "latitude, longitude".</p>'; return;
+    }
+    box.innerHTML = '<p class="muted">Checking reports along your route…</p>';
+    try {
+      const data = await api(`/api/route-safety?fromLat=${fromLat}&fromLng=${fromLng}&toLat=${toLat}&toLng=${toLng}`, { auth: false });
+      const list = data.reports || [];
+      const summary = data.summary || {};
+      box.innerHTML = `
+        <p><strong>${esc(summary.message || (list.length ? list.length + ' report(s) found along this route.' : 'No reports found along this route.'))}</strong></p>
+        ${list.length ? list.map(r => `<div style="padding:8px 0;border-top:1px solid var(--line-2)"><a href="#/report/${esc(r.id)}">${esc(r.title)}</a> <span class="small muted">· ${esc(r.category)} · ${esc(r.severity)}</span></div>`).join('') : '<p class="muted small">No reports were found along this route. Conditions can change — stay alert.</p>'}`;
+    } catch {
+      box.innerHTML = '<p class="error-box" style="margin:0">Route check failed — the server did not respond. Try again in a moment.</p>';
+    }
+  });
+}
+
+export async function renderReportDetail(el, id) {
+  el.innerHTML = '<p class="muted">Loading report…</p>';
+  let r;
+  try {
+    const data = await api('/api/reports/' + encodeURIComponent(id), { auth: false });
+    r = data.report;
+  } catch {
+    el.innerHTML = `<div class="card"><h1>Report not found</h1><p class="muted">This report may have been removed, or the link is wrong.</p><a class="btn btn-navy" href="#/map">Back to the Safety Map</a></div>`;
+    return;
+  }
+  const loc = [r.city, r.country].filter(Boolean).join(', ');
+  el.innerHTML = `
+    <a href="#/map">&larr; Back to the Safety Map</a>
+    <div class="card" style="margin-top:12px">
+      <h1>${esc(r.title)}</h1>
+      <div class="report-meta">${loc ? esc(loc) + ' · ' : ''}${fmtDate(r.createdAt)}</div>
+      <div style="margin:10px 0"><span class="tag tag-cat">${esc(r.category)}</span>${severityTag(r.severity)}${statusTag(r.verification)}</div>
+      <p>${esc(r.description || '')}</p>
+      ${r.location?.address ? `<p class="small muted">Location: ${esc(r.location.address)}${r.location.lat != null ? ` (${r.location.lat}, ${r.location.lng})` : ''}</p>` : ''}
+      ${Array.isArray(r.photos) && r.photos.length ? `<div class="photo-grid">${r.photos.map((p, i) => `<div class="photo-thumb"><img src="${esc(p)}" alt="Report photo ${i + 1}"></div>`).join('')}</div>` : ''}
+      ${Array.isArray(r.verificationHistory) && r.verificationHistory.length ? `<h3 style="margin-top:18px">Verification history</h3><ul>${r.verificationHistory.map(h => `<li class="small">${esc(h.status || h.action || '')} — ${esc(h.note || '')} <span class="muted">(${timeAgo(h.createdAt)})</span></li>`).join('')}</ul>` : ''}
+      <div id="flag-box" style="margin-top:18px">
+        ${isAuthed() ? `<button class="btn btn-outline btn-sm" type="button" id="flag-btn">Flag this report</button>
+        <span class="small muted"> Flag it if the information looks wrong or harmful — moderators will review it.</span>` : '<p class="small muted"><a href="#/auth">Sign in</a> to flag this report.</p>'}
+      </div>
+    </div>`;
+  const flagBtn = el.querySelector('#flag-btn');
+  if (flagBtn) {
+    flagBtn.addEventListener('click', async () => {
+      const reason = prompt('Why are you flagging this report?');
+      if (reason === null) return;
+      try {
+        await api(`/api/reports/${encodeURIComponent(id)}/flag`, { method: 'POST', body: { reason: reason.trim() || 'Flagged by a community member' } });
+        toast('Thanks — moderators will review this report.');
+        flagBtn.disabled = true;
+      } catch (err) { toast(friendlyError(err)); }
+    });
+  }
+}

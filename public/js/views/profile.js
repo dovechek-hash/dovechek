@@ -114,7 +114,7 @@ export async function renderProfile(el) {
     const data = await api('/api/reports?limit=20', { auth: true });
     const mine = (data.reports || []).filter(r => r.authorId === u.id || r.author?.id === u.id);
     box.innerHTML = mine.length
-      ? mine.map(r => `<article class="report-card"><h3><a href="#/report/${esc(r.id)}">${esc(r.title)}</a></h3><div class="report-meta">${esc([r.city, r.country].filter(Boolean).join(', '))} · ${timeAgo(r.createdAt)}</div><div><span class="tag tag-cat">${esc(r.category)}</span><span class="tag ${r.verification === 'verified' ? 'tag-verified' : r.verification === 'rejected' ? 'tag-rejected' : 'tag-pending'}">${esc(r.verification || 'pending')}</span></div></article>`).join('')
+      ? mine.map(r => `<article class="report-card" style="cursor:pointer" onclick="location.hash='#/report/${esc(r.id)}'"><h3><a href="#/report/${esc(r.id)}">${esc(r.title)}</a></h3><div class="report-meta">${esc([r.city, r.country].filter(Boolean).join(', '))} · ${timeAgo(r.createdAt)}</div><div><span class="tag tag-cat">${esc(r.category)}</span><span class="tag ${r.verification === 'verified' ? 'tag-verified' : r.verification === 'rejected' ? 'tag-rejected' : 'tag-pending'}">${esc(r.verification || 'pending')}</span></div><div class="report-meta"><a href="#/report/${esc(r.id)}">View report &rarr;</a></div></article>`).join('')
       : `<div class="empty"><strong>You have not submitted any reports yet</strong><p>Your reports will appear here once you submit one.</p><a class="btn btn-primary" href="#/report">Report something</a></div>`;
   } catch {
     box.innerHTML = '<p class="muted">Your reports could not be loaded right now.</p>';

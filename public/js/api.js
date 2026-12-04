@@ -71,15 +71,19 @@ export function statusTag(v) {
 }
 export function reportCard(r) {
   const loc = [r.city, r.country].filter(Boolean).join(', ');
+  const href = '#/report/' + esc(r.id);
   const photos = Array.isArray(r.photos) && r.photos.length
-    ? `<div style="margin:8px 0"><img src="${esc(r.photos[0])}" alt="Photo attached to report" style="max-height:180px;border-radius:10px"></div>` : '';
-  return `<article class="report-card">
-    <h3><a href="#/report/${esc(r.id)}">${esc(r.title)}</a></h3>
+    ? `<div style="margin:8px 0"><a href="${href}"><img src="${esc(r.photos[0])}" alt="Photo attached to report" style="max-height:180px;border-radius:10px"></a></div>` : '';
+  // The whole card opens the report: on phones people tap the photo, the text
+  // or the counts line — not just the title. The counts line is a real link so
+  // tapping "comments" opens the report's comments instead of selecting text.
+  return `<article class="report-card" style="cursor:pointer" onclick="location.hash='#/report/${esc(r.id)}'">
+    <h3><a href="${href}">${esc(r.title)}</a></h3>
     <div class="report-meta">${loc ? esc(loc) + ' · ' : ''}${timeAgo(r.createdAt)}${r.authorUsername ? ' · by @' + esc(r.authorUsername) : ''}</div>
     <div style="margin-bottom:6px"><span class="tag tag-cat">${esc(r.category)}</span>${severityTag(r.severity)}${statusTag(r.verification)}</div>
     ${photos}
     <p class="report-desc">${esc(r.description || '')}</p>
-    <div class="report-meta">✓ ${r.confirmCount || 0} confirmed · ${r.commentCount || 0} comments</div>
+    <div class="report-meta"><a href="${href}">✓ ${r.confirmCount || 0} confirmed · ${r.commentCount || 0} comments</a> · <a href="${href}">View report &rarr;</a></div>
   </article>`;
 }
 export function emptyReports(country) {

@@ -1,0 +1,193 @@
+'use strict';
+// SQLite setup (node:sqlite, Node 24). DB file created on first run. No seed data.
+const path = require('path');
+const fs = require('fs');
+const { DatabaseSync } = require('node:sqlite');
+
+const dataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+fs.mkdirSync(dataDir, { recursive: true });
+const dbPath = path.join(dataDir, 'dovechek.db');
+const db = new DatabaseSync(dbPath);
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user',
+  restricted INTEGER NOT NULL DEFAULT 0, restriction_reason TEXT,
+  confirmed INTEGER NOT NULL DEFAULT 0,
+  bio TEXT DEFAULT '', country TEXT DEFAULT '', city TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS email_codes (
+  id TEXT PRIMARY KEY, email TEXT NOT NULL, code_hash TEXT NOT NULL,
+  purpose TEXT NOT NULL, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+  expires_at TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY, author_id TEXT NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL, category TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  country TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '',
+  lat REAL, lng REAL, address TEXT DEFAULT '',
+  severity TEXT NOT NULL DEFAULT 'medium', verification TEXT NOT NULL DEFAULT 'pending',
+  photos TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS verification_history (
+  id TEXT PRIMARY KEY, report_id TEXT NOT NULL REFERENCES reports(id),
+  actor_id TEXT, status TEXT NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS flags (
+  id TEXT PRIMARY KEY, report_id TEXT NOT NULL REFERENCES reports(id),
+  user_id TEXT NOT NULL REFERENCES users(id), reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL,
+  resolved_by TEXT, resolved_at TEXT
+);
+CREATE TABLE IF NOT EXISTS moderation_log (
+  id TEXT PRIMARY KEY, actor_id TEXT, action TEXT NOT NULL,
+  target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+  reason TEXT DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS alerts (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+  type TEXT NOT NULL, title TEXT NOT NULL, body TEXT DEFAULT '',
+  ref_type TEXT DEFAULT '', ref_id TEXT DEFAULT '',
+  read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversation_participants (
+  conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  PRIMARY KEY (conversation_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  sender_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS calls (
+  id TEXT PRIMARY KEY, caller_id TEXT NOT NULL REFERENCES users(id),
+  callee_id TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL DEFAULT 'audio',
+  status TEXT NOT NULL DEFAULT 'ringing', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS call_signals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, call_id TEXT NOT NULL REFERENCES calls(id),
+  sender_id TEXT NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_threads (
+  id TEXT PRIMARY KEY, author_id TEXT NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  lat REAL, lng REAL, address TEXT DEFAULT '',
+  country TEXT DEFAULT '', city TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_comments (
+  id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES live_threads(id),
+  author_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS report_comments (
+  id TEXT PRIMARY KEY, report_id TEXT NOT NULL REFERENCES reports(id),
+  author_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS report_confirms (
+  report_id TEXT NOT NULL REFERENCES reports(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (report_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_reports_country ON reports(country);
+CREATE INDEX IF NOT EXISTS idx_reports_created ON reports(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alerts_user ON alerts(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_signals_call ON call_signals(call_id, id);
+`);
+
+// Username migration: users.username is the public handle; users.name stays the
+// private real name. Runs on every start; no-op once the column exists.
+const _userCols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
+if (!_userCols.includes('username')) {
+  db.exec('ALTER TABLE users ADD COLUMN username TEXT');
+  // Backfill from the email local-part: lowercase, keep [a-z0-9._-], 3-30 chars,
+  // unique case-insensitively (append 2, 3, ... when taken).
+  const _taken = new Set(db.prepare(`SELECT LOWER(username) u FROM users
+    WHERE username IS NOT NULL AND TRIM(username) <> ''`).all().map(r => r.u));
+  const _rows = db.prepare(`SELECT id, email FROM users
+    WHERE username IS NULL OR TRIM(username) = ''`).all();
+  for (const _row of _rows) {
+    let _base = String(_row.email || '').split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 30);
+    if (_base.length < 3) _base = (_base + 'user').slice(0, 30);
+    let _candidate = _base, _n = 2;
+    while (_taken.has(_candidate.toLowerCase())) {
+      const _suffix = String(_n);
+      _candidate = _base.slice(0, 30 - _suffix.length) + _suffix;
+      _n++;
+    }
+    _taken.add(_candidate.toLowerCase());
+    db.prepare('UPDATE users SET username=? WHERE id=?').run(_candidate, _row.id);
+  }
+}
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))');
+
+function rowToReport(r) {
+  if (!r) return null;
+  const author = db.prepare('SELECT username FROM users WHERE id=?').get(r.author_id);
+  const commentCount = db.prepare('SELECT COUNT(*) c FROM report_comments WHERE report_id=?').get(r.id).c;
+  const confirmCount = db.prepare('SELECT COUNT(*) c FROM report_confirms WHERE report_id=?').get(r.id).c;
+  return { ...r, authorId: r.author_id, authorUsername: author ? (author.username || '') : '',
+    commentCount, confirmCount, createdAt: r.created_at, updatedAt: r.updated_at,
+    photos: safeJson(r.photos, []),
+    location: { lat: r.lat, lng: r.lng, address: r.address || '' } };
+}
+function safeJson(s, fallback) { try { return JSON.parse(s); } catch { return fallback; } }
+// Public identity: the username only — the real name (u.name) is NEVER exposed here.
+function publicUser(u) {
+  if (!u) return null;
+  return { id: u.id, username: u.username || '', email: u.email || '', country: u.country || '', city: u.city || '',
+    bio: u.bio || '', role: u.role, restricted: !!u.restricted, createdAt: u.created_at };
+}
+// Self identity: public fields plus the private real name. Use ONLY for the
+// requesting user's own responses (/me, register, confirm, login, reset).
+function ownUser(u) {
+  if (!u) return null;
+  return { ...publicUser(u), name: u.name };
+}
+function usernameFor(userId) {
+  const row = db.prepare('SELECT username FROM users WHERE id=?').get(userId);
+  return row ? (row.username || '') : '';
+}
+// Normalize for the "same as real name" check: lowercase, strip spaces and ._- .
+function normalizeForCompare(s) { return String(s || '').toLowerCase().replace(/[\s._-]+/g, ''); }
+// Returns null when valid, otherwise an error code: 'invalid_username',
+// 'username_same_as_name' or 'username_in_use'. excludeId skips one user id
+// (used when a user changes their own username).
+function validateUsername(username, realName, excludeId) {
+  if (username === undefined || username === null) return 'invalid_username';
+  const u = String(username).trim();
+  if (u.length < 3 || u.length > 30 || !/^[A-Za-z0-9._-]+$/.test(u)) return 'invalid_username';
+  if (realName !== undefined && realName !== null && String(realName).trim() !== '') {
+    const rn = String(realName).trim();
+    if (u.toLowerCase() === rn.toLowerCase() || normalizeForCompare(u) === normalizeForCompare(rn)) return 'username_same_as_name';
+  }
+  const taken = excludeId
+    ? db.prepare('SELECT id FROM users WHERE LOWER(username)=? AND id<>?').get(u.toLowerCase(), excludeId)
+    : db.prepare('SELECT id FROM users WHERE LOWER(username)=?').get(u.toLowerCase());
+  if (taken) return 'username_in_use';
+  return null;
+}
+function createAlert(userId, type, title, body, refType = '', refId = '') {
+  const { randomUUID } = require('crypto');
+  db.prepare(`INSERT INTO alerts (id,user_id,type,title,body,ref_type,ref_id,read,created_at)
+    VALUES (?,?,?,?,?,?,?,0,?)`).run(randomUUID(), userId, type, title, body, refType, refId, new Date().toISOString());
+}
+function logModeration(actorId, action, targetType, targetId, reason = '') {
+  const { randomUUID } = require('crypto');
+  db.prepare(`INSERT INTO moderation_log (id,actor_id,action,target_type,target_id,reason,created_at)
+    VALUES (?,?,?,?,?,?,?)`).run(randomUUID(), actorId, action, targetType, targetId, reason, new Date().toISOString());
+}
+module.exports = { db, rowToReport, safeJson, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration };

@@ -1,0 +1,94 @@
+// DOVECHEK app bootstrap: top bar, alerts badge, incoming-call listener, toasts.
+import { initRouter, navigate, route } from './router.js';
+import { currentUser, isAuthed, logout, refreshMe } from './auth.js';
+import { api } from './api.js';
+import { connectWs, disconnectWs, onWsMessage } from './ws.js';
+
+export function toast(msg, ms = 3500) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.add('hidden'), ms);
+}
+
+function syncTopbar() {
+  const u = currentUser();
+  const btn = document.getElementById('top-auth-btn');
+  const chip = document.getElementById('top-user-chip');
+  if (u) {
+    btn.textContent = 'Sign out';
+    btn.onclick = async () => { await logout(); disconnectWs(); toast('Signed out.'); navigate('#/home'); };
+    chip.textContent = u.name || u.email || 'Account';
+    chip.classList.remove('hidden');
+    chip.onclick = () => navigate('#/profile');
+    chip.style.cursor = 'pointer';
+  } else {
+    btn.textContent = 'Sign in';
+    btn.onclick = () => navigate('#/auth');
+    chip.classList.add('hidden');
+  }
+}
+
+async function refreshAlertsBadge() {
+  const badge = document.getElementById('alerts-badge');
+  if (!isAuthed()) { badge.classList.add('hidden'); return; }
+  try {
+    const data = await api('/api/alerts');
+    const unread = (data.alerts || []).filter(a => !a.read).length;
+    badge.textContent = String(unread);
+    badge.classList.toggle('hidden', unread === 0);
+  } catch { badge.classList.add('hidden'); }
+}
+
+// Incoming-call overlay: shown when WS (or polling) reports a ringing call for us.
+let incomingCallId = null;
+function showIncomingCall(call) {
+  incomingCallId = call.id;
+  const box = document.getElementById('incoming-call');
+  document.getElementById('incoming-title').textContent = (call.kind === 'video' ? 'Incoming video call' : 'Incoming audio call');
+  const callerLabel = call.callerUsername ? '@' + call.callerUsername : 'a DOVECHEK user';
+  document.getElementById('incoming-sub').textContent = 'From ' + callerLabel + '.';
+  document.getElementById('incoming-avatar').textContent = String(call.callerUsername || '?').charAt(0).toUpperCase();
+  box.classList.remove('hidden');
+}
+function hideIncomingCall() { incomingCallId = null; document.getElementById('incoming-call').classList.add('hidden'); }
+
+document.getElementById('incoming-accept').addEventListener('click', async () => {
+  if (!incomingCallId) return;
+  const id = incomingCallId; hideIncomingCall();
+  try { await api(`/api/calls/${id}/accept`, { method: 'POST' }); } catch { /* call view will surface the state */ }
+  navigate('#/call/' + id);
+});
+document.getElementById('incoming-decline').addEventListener('click', async () => {
+  if (!incomingCallId) return;
+  const id = incomingCallId; hideIncomingCall();
+  try { await api(`/api/calls/${id}/decline`, { method: 'POST' }); } catch { /* ignore */ }
+});
+
+onWsMessage((data) => {
+  // Backend event names (underscore): call_incoming, call_update, report_created,
+  // report_verified. See server/src/ws.js and the route broadcasts.
+  if (data.type === 'call_incoming' && data.call && data.call.status === 'ringing') {
+    showIncomingCall(data.call);
+  }
+  if (data.type === 'call_update' && data.call && ['ended', 'declined'].includes(data.call.status)) {
+    hideIncomingCall();
+  }
+  if (data.type === 'report_created' || data.type === 'report_verified') {
+    // Refresh the list views if the user is looking at one; other views reload on navigation.
+    const h = (location.hash || '#/home').split('?')[0];
+    if (h === '#/home' || h === '#/' || h === '#/map') route();
+  }
+  if (data.type === 'alert') { refreshAlertsBadge(); toast('New alert: ' + (data.alert?.message || data.alert?.title || 'update')); }
+});
+
+window.addEventListener('dovechek:auth', () => {
+  syncTopbar();
+  if (isAuthed()) { connectWs(); refreshAlertsBadge(); } else { disconnectWs(); refreshAlertsBadge(); }
+});
+
+window.addEventListener('dovechek:alerts-read', refreshAlertsBadge);
+
+initRouter();
+syncTopbar();
+if (isAuthed()) { refreshMe().then(syncTopbar); connectWs(); refreshAlertsBadge(); }

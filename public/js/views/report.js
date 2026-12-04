@@ -1,7 +1,7 @@
 // Report view: submit a report (up to 4 photos as base64), route safety checker,
 // nearby emergency services, and the single-report detail page.
 import { api, COUNTRIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo } from '../api.js';
-import { isAuthed, friendlyError } from '../auth.js';
+import { isAuthed, currentUser, friendlyError } from '../auth.js';
 import { toast } from '../app.js';
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -222,6 +222,7 @@ export async function renderReportDetail(el, id) {
         ${isAuthed() ? `<button class="btn btn-outline btn-sm" type="button" id="flag-btn">Flag this report</button>
         <span class="small muted"> Flag it if the information looks wrong or harmful — moderators will review it.</span>` : '<p class="small muted"><a href="#/auth">Sign in</a> to flag this report.</p>'}
       </div>
+      <div id="msg-box" style="margin-top:12px"></div>
     </div>`;
   const flagBtn = el.querySelector('#flag-btn');
   if (flagBtn) {
@@ -233,6 +234,28 @@ export async function renderReportDetail(el, id) {
         toast('Thanks — moderators will review this report.');
         flagBtn.disabled = true;
       } catch (err) { toast(friendlyError(err)); }
+    });
+  }
+  // Message the author: the way to find and reach other members.
+  const msgBox = el.querySelector('#msg-box');
+  const me = currentUser();
+  if (msgBox && isAuthed() && r.authorId && me && r.authorId !== me.id) {
+    let authorName = 'the author';
+    try {
+      const u = await api('/api/users/' + encodeURIComponent(r.authorId));
+      if (u && u.name) authorName = u.name;
+    } catch { /* fall back to the generic label */ }
+    msgBox.innerHTML = `<button class="btn btn-primary btn-sm" type="button" id="msg-author-btn">Message ${esc(authorName)}</button>
+      <span class="small muted"> Ask ${esc(authorName)} for more details about this report.</span>`;
+    const msgBtn = el.querySelector('#msg-author-btn');
+    msgBtn.addEventListener('click', async () => {
+      msgBtn.disabled = true;
+      try {
+        const data = await api('/api/conversations', { method: 'POST', body: { userId: r.authorId } });
+        const conv = data.conversation || {};
+        if (conv.id) location.hash = '#/messages/' + conv.id;
+        else toast('Could not open the conversation.');
+      } catch (err) { toast(friendlyError(err)); msgBtn.disabled = false; }
     });
   }
 }

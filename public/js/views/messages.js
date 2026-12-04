@@ -16,7 +16,7 @@ export async function renderMessages(el) {
     const data = await api('/api/conversations');
     const list = data.conversations || [];
     if (!list.length) {
-      box.innerHTML = `<div class="empty"><strong>No conversations yet</strong><p>Start a conversation from another member's profile, or after reporting near them. Messages are private between you and the other person.</p></div>`;
+      box.innerHTML = `<div class="empty"><strong>No conversations yet</strong><p>Open any report on the Safety Map and tap Message to reach the person who posted it. Messages are private between you and the other person.</p></div>`;
       return;
     }
     box.innerHTML = list.map(c => {

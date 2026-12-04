@@ -22,7 +22,7 @@ export async function renderMessages(el) {
     box.innerHTML = list.map(c => {
       const other = c.otherUser || {};
       return `<a href="#/messages/${esc(c.id)}" style="text-decoration:none;color:inherit"><article class="report-card">
-        <h3>${esc(other.name || 'DOVECHEK user')}</h3>
+        <h3>${esc(other.username ? '@' + other.username : 'DOVECHEK user')}</h3>
         <p class="report-desc">${esc(c.lastMessage?.text || c.lastMessage || 'No messages yet')}</p>
         <div class="report-meta">${timeAgo(c.updatedAt || c.lastMessage?.createdAt)}</div>
       </article></a>`;
@@ -62,7 +62,7 @@ export async function renderConversation(el, convId) {
       const other = data.otherUser || data.conversation?.otherUser;
       if (other) {
         otherUserId = other.id;
-        el.querySelector('#conv-title').textContent = other.name || 'Conversation';
+        el.querySelector('#conv-title').textContent = other.username ? '@' + other.username : 'Conversation';
       }
       if (!msgs.length) { list.innerHTML = '<p class="muted">No messages yet — say hello.</p>'; return; }
       list.innerHTML = msgs.map(m => {

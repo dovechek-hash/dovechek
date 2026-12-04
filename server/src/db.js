@@ -91,6 +91,16 @@ CREATE TABLE IF NOT EXISTS live_comments (
   id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES live_threads(id),
   author_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS report_comments (
+  id TEXT PRIMARY KEY, report_id TEXT NOT NULL REFERENCES reports(id),
+  author_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS report_confirms (
+  report_id TEXT NOT NULL REFERENCES reports(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (report_id, user_id)
+);
 CREATE INDEX IF NOT EXISTS idx_reports_country ON reports(country);
 CREATE INDEX IF NOT EXISTS idx_reports_created ON reports(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_user ON alerts(user_id, created_at DESC);
@@ -98,17 +108,77 @@ CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, create
 CREATE INDEX IF NOT EXISTS idx_signals_call ON call_signals(call_id, id);
 `);
 
+// Username migration: users.username is the public handle; users.name stays the
+// private real name. Runs on every start; no-op once the column exists.
+const _userCols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
+if (!_userCols.includes('username')) {
+  db.exec('ALTER TABLE users ADD COLUMN username TEXT');
+  // Backfill from the email local-part: lowercase, keep [a-z0-9._-], 3-30 chars,
+  // unique case-insensitively (append 2, 3, ... when taken).
+  const _taken = new Set(db.prepare(`SELECT LOWER(username) u FROM users
+    WHERE username IS NOT NULL AND TRIM(username) <> ''`).all().map(r => r.u));
+  const _rows = db.prepare(`SELECT id, email FROM users
+    WHERE username IS NULL OR TRIM(username) = ''`).all();
+  for (const _row of _rows) {
+    let _base = String(_row.email || '').split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 30);
+    if (_base.length < 3) _base = (_base + 'user').slice(0, 30);
+    let _candidate = _base, _n = 2;
+    while (_taken.has(_candidate.toLowerCase())) {
+      const _suffix = String(_n);
+      _candidate = _base.slice(0, 30 - _suffix.length) + _suffix;
+      _n++;
+    }
+    _taken.add(_candidate.toLowerCase());
+    db.prepare('UPDATE users SET username=? WHERE id=?').run(_candidate, _row.id);
+  }
+}
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))');
+
 function rowToReport(r) {
   if (!r) return null;
-  return { ...r, authorId: r.author_id, createdAt: r.created_at, updatedAt: r.updated_at,
+  const author = db.prepare('SELECT username FROM users WHERE id=?').get(r.author_id);
+  const commentCount = db.prepare('SELECT COUNT(*) c FROM report_comments WHERE report_id=?').get(r.id).c;
+  const confirmCount = db.prepare('SELECT COUNT(*) c FROM report_confirms WHERE report_id=?').get(r.id).c;
+  return { ...r, authorId: r.author_id, authorUsername: author ? (author.username || '') : '',
+    commentCount, confirmCount, createdAt: r.created_at, updatedAt: r.updated_at,
     photos: safeJson(r.photos, []),
     location: { lat: r.lat, lng: r.lng, address: r.address || '' } };
 }
 function safeJson(s, fallback) { try { return JSON.parse(s); } catch { return fallback; } }
+// Public identity: the username only — the real name (u.name) is NEVER exposed here.
 function publicUser(u) {
   if (!u) return null;
-  return { id: u.id, name: u.name, email: u.email || '', country: u.country || '', city: u.city || '',
+  return { id: u.id, username: u.username || '', email: u.email || '', country: u.country || '', city: u.city || '',
     bio: u.bio || '', role: u.role, restricted: !!u.restricted, createdAt: u.created_at };
+}
+// Self identity: public fields plus the private real name. Use ONLY for the
+// requesting user's own responses (/me, register, confirm, login, reset).
+function ownUser(u) {
+  if (!u) return null;
+  return { ...publicUser(u), name: u.name };
+}
+function usernameFor(userId) {
+  const row = db.prepare('SELECT username FROM users WHERE id=?').get(userId);
+  return row ? (row.username || '') : '';
+}
+// Normalize for the "same as real name" check: lowercase, strip spaces and ._- .
+function normalizeForCompare(s) { return String(s || '').toLowerCase().replace(/[\s._-]+/g, ''); }
+// Returns null when valid, otherwise an error code: 'invalid_username',
+// 'username_same_as_name' or 'username_in_use'. excludeId skips one user id
+// (used when a user changes their own username).
+function validateUsername(username, realName, excludeId) {
+  if (username === undefined || username === null) return 'invalid_username';
+  const u = String(username).trim();
+  if (u.length < 3 || u.length > 30 || !/^[A-Za-z0-9._-]+$/.test(u)) return 'invalid_username';
+  if (realName !== undefined && realName !== null && String(realName).trim() !== '') {
+    const rn = String(realName).trim();
+    if (u.toLowerCase() === rn.toLowerCase() || normalizeForCompare(u) === normalizeForCompare(rn)) return 'username_same_as_name';
+  }
+  const taken = excludeId
+    ? db.prepare('SELECT id FROM users WHERE LOWER(username)=? AND id<>?').get(u.toLowerCase(), excludeId)
+    : db.prepare('SELECT id FROM users WHERE LOWER(username)=?').get(u.toLowerCase());
+  if (taken) return 'username_in_use';
+  return null;
 }
 function createAlert(userId, type, title, body, refType = '', refId = '') {
   const { randomUUID } = require('crypto');
@@ -120,4 +190,4 @@ function logModeration(actorId, action, targetType, targetId, reason = '') {
   db.prepare(`INSERT INTO moderation_log (id,actor_id,action,target_type,target_id,reason,created_at)
     VALUES (?,?,?,?,?,?,?)`).run(randomUUID(), actorId, action, targetType, targetId, reason, new Date().toISOString());
 }
-module.exports = { db, rowToReport, safeJson, publicUser, createAlert, logModeration };
+module.exports = { db, rowToReport, safeJson, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration };

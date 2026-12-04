@@ -1,7 +1,7 @@
 'use strict';
 const express = require('express');
 const crypto = require('crypto');
-const { db } = require('../db');
+const { db, usernameFor } = require('../db');
 const { requireAuth } = require('../auth');
 const router = express.Router();
 
@@ -13,7 +13,7 @@ const ICE_SERVERS = [
 ];
 
 function callView(c) {
-  return { id: c.id, callerId: c.caller_id, calleeId: c.callee_id, kind: c.kind, status: c.status, createdAt: c.created_at, updatedAt: c.updated_at };
+  return { id: c.id, callerId: c.caller_id, callerUsername: usernameFor(c.caller_id), calleeId: c.callee_id, calleeUsername: usernameFor(c.callee_id), kind: c.kind, status: c.status, createdAt: c.created_at, updatedAt: c.updated_at };
 }
 function getCall(req, res) {
   const c = db.prepare('SELECT * FROM calls WHERE id=?').get(req.params.id);

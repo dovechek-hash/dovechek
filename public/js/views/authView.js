@@ -71,7 +71,8 @@ export async function renderAuth(el) {
     <p style="text-align:center" class="small muted">Didn't confirm your email yet? <a href="#" id="link-confirm">Enter your code</a></p>`; }
   function signupHtml() { return `
     <form id="f-signup">
-      <div class="field"><label for="su-name">Full name</label><input id="su-name" required maxlength="80" autocomplete="name" placeholder="Your name"></div>
+      <div class="field"><label for="su-name">Full name (real name)</label><input id="su-name" required maxlength="80" autocomplete="name" placeholder="Your name"><p class="hint">Private — only you and admins see it.</p></div>
+      <div class="field"><label for="su-username">Username (public)</label><input id="su-username" required maxlength="30" autocomplete="username" placeholder="e.g. nightwatcher"><p class="hint">This is what everyone sees. Pick one that doesn't identify you if you're reporting something sensitive.</p></div>
       <div class="field"><label for="su-email">Email</label><input id="su-email" type="email" required autocomplete="email" placeholder="you@example.com"></div>
       <div class="field"><label for="su-pass">Password</label><input id="su-pass" type="password" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters"><p class="hint">At least 8 characters.</p></div>
       <button class="btn btn-primary btn-block" type="submit">Create account</button>
@@ -119,19 +120,29 @@ export async function renderAuth(el) {
       setTab('confirm');
     });
   }
+  function usernameErrorMessage(err) {
+    const code = err.body?.error || err.error;
+    if (code === 'username_in_use') return 'That username is already taken. Try another one.';
+    if (code === 'username_same_as_name') return 'Your username must be different from your real name.';
+    if (code === 'invalid_username') return 'That username is not allowed. Try another one using letters, numbers, dots, underscores or hyphens.';
+    return friendlyError(err);
+  }
   function bindSignup() {
     el.querySelector('#f-signup').addEventListener('submit', async (e) => {
       e.preventDefault(); clearMsg();
       const name = el.querySelector('#su-name').value.trim();
+      const username = el.querySelector('#su-username').value.trim();
       const email = el.querySelector('#su-email').value.trim();
       const password = el.querySelector('#su-pass').value;
+      if (!username) { showError('Choose a username.'); return; }
+      if (username.toLowerCase() === name.toLowerCase()) { showError('Your username must be different from your real name.'); return; }
       if (password.length < 8) { showError('Password must be at least 8 characters.'); return; }
       try {
-        await register(name, email, password);
+        await register(name, username, email, password);
         pendingEmail = email;
         showOk('Account created. Check your email for the 6-digit confirmation code.');
         setTab('confirm');
-      } catch (err) { showError(friendlyError(err)); }
+      } catch (err) { showError(usernameErrorMessage(err)); }
     });
   }
   function bindConfirm() {

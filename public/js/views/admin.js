@@ -48,7 +48,7 @@ export async function renderAdmin(el) {
       panel.innerHTML = list.map(r => `
         <article class="report-card" data-report="${esc(r.id)}">
           <h3><a href="#/report/${esc(r.id)}">${esc(r.title)}</a></h3>
-          <div class="report-meta">${esc([r.city, r.country].filter(Boolean).join(', '))} · ${timeAgo(r.createdAt)}${r.author?.name ? ' · by ' + esc(r.author.name) : ''}</div>
+          <div class="report-meta">${esc([r.city, r.country].filter(Boolean).join(', '))} · ${timeAgo(r.createdAt)}${r.author?.username || r.authorUsername ? ' · by @' + esc(r.author?.username || r.authorUsername) : ''}</div>
           <div style="margin-bottom:6px"><span class="tag tag-cat">${esc(r.category)}</span><span class="tag tag-sev-${esc(r.severity)}">${esc(r.severity)}</span></div>
           <p class="report-desc">${esc(r.description || '')}</p>
           ${Array.isArray(r.photos) && r.photos.length ? `<img src="${esc(r.photos[0])}" alt="Report photo" style="max-height:160px;border-radius:10px">` : ''}
@@ -126,7 +126,7 @@ export async function renderAdmin(el) {
       panel.innerHTML = `<div class="card">${flags.map(f => `
         <div class="log-item"><p><strong>Flagged report:</strong> <a href="#/report/${esc(f.reportId || f.targetId || '')}">${esc(f.reportTitle || f.reportId || f.targetId || 'Report')}</a></p>
         <p>Reason: ${esc(f.reason || 'No reason given')}</p>
-        <div class="meta">Flagged ${timeAgo(f.createdAt)}${f.flaggedBy?.name ? ' by ' + esc(f.flaggedBy.name) : ''}</div>
+        <div class="meta">Flagged ${timeAgo(f.createdAt)}${f.flaggedBy?.username || f.flaggedByUsername ? ' by @' + esc(f.flaggedBy?.username || f.flaggedByUsername) : ''}</div>
         <button class="btn btn-outline btn-sm" type="button" data-flag-resolve="${esc(f.id)}" style="margin-top:8px">Resolve flag</button></div>`).join('')}</div>`;
     } catch (err) { panel.innerHTML = `<div class="empty"><strong>Could not load flags</strong><p>${esc(friendlyError(err))}</p></div>`; }
   }
@@ -139,7 +139,7 @@ export async function renderAdmin(el) {
       panel.innerHTML = `<div class="card"><div class="table-wrap"><table class="admin-table">
         <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>
         ${users.map(x => `<tr>
-          <td><strong>${esc(x.name || '—')}</strong><br><span class="small muted">${esc(x.email || '')}</span><br><span class="small muted">Joined ${timeAgo(x.createdAt)}</span></td>
+          <td><strong>${esc(x.name || '—')}</strong>${x.username ? `<br><span class="small">@${esc(x.username)}</span>` : ''}<br><span class="small muted">${esc(x.email || '')}</span><br><span class="small muted">Joined ${timeAgo(x.createdAt)}</span></td>
           <td><span class="pill pill-${esc(x.role)}">${esc(x.role)}</span></td>
           <td>${x.restricted ? '<span class="pill pill-restricted">restricted</span>' : 'active'}${x.restrictedReason ? `<br><span class="small muted">${esc(x.restrictedReason)}</span>` : ''}</td>
           <td>
@@ -162,7 +162,7 @@ export async function renderAdmin(el) {
       panel.innerHTML = `<div class="card">${entries.map(l => `
         <div class="log-item"><p><strong>${esc(l.action || '')}</strong> — ${esc(l.targetType || '')} ${esc(l.targetId || '')}</p>
         <p class="muted small">${esc(l.reason || 'No reason recorded')}</p>
-        <div class="meta">${timeAgo(l.createdAt)}${l.actor?.name ? ' · by ' + esc(l.actor.name) : ''}${l.actorId ? ' · actor ' + esc(l.actorId) : ''}</div></div>`).join('')}</div>`;
+        <div class="meta">${timeAgo(l.createdAt)}${l.actor?.username || l.actorUsername ? ' · by @' + esc(l.actor?.username || l.actorUsername) : ''}${l.actorId ? ' · actor ' + esc(l.actorId) : ''}</div></div>`).join('')}</div>`;
     } catch (err) { panel.innerHTML = `<div class="empty"><strong>Could not load the action log</strong><p>${esc(friendlyError(err))}</p></div>`; }
   }
 

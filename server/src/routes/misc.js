@@ -1,7 +1,7 @@
 'use strict';
 const express = require('express');
 const crypto = require('crypto');
-const { db } = require('../db');
+const { db, usernameFor } = require('../db');
 const { requireAuth, requireNotRestricted } = require('../auth');
 const { fetchNews } = require('../news');
 const { getOutbox } = require('../email');
@@ -21,7 +21,7 @@ router.post('/live', requireAuth, requireNotRestricted, (req, res) => {
   res.status(201).json({ stream });
 });
 function threadView(t) {
-  return { id: t.id, authorId: t.author_id, title: t.title, description: t.description,
+  return { id: t.id, authorId: t.author_id, authorUsername: usernameFor(t.author_id), title: t.title, description: t.description,
     location: { lat: t.lat, lng: t.lng, address: t.address || '' },
     country: t.country, city: t.city, status: t.status, createdAt: t.created_at, updatedAt: t.updated_at };
 }
@@ -41,11 +41,15 @@ router.post('/live/:id/end', requireAuth, (req, res) => {
   db.prepare('UPDATE live_threads SET status=?, updated_at=? WHERE id=?').run('ended', new Date().toISOString(), t.id);
   res.json({ stream: threadView(db.prepare('SELECT * FROM live_threads WHERE id=?').get(t.id)) });
 });
+function liveCommentView(c) {
+  return { id: c.id, threadId: c.thread_id, authorId: c.author_id,
+    authorUsername: usernameFor(c.author_id), text: c.text, createdAt: c.created_at };
+}
 router.get('/live/:id/comments', (req, res) => {
   const t = db.prepare('SELECT * FROM live_threads WHERE id=?').get(req.params.id);
   if (!t) return res.status(404).json({ error: 'not_found' });
   const rows = db.prepare('SELECT * FROM live_comments WHERE thread_id=? ORDER BY created_at LIMIT 200').all(t.id);
-  res.json({ comments: rows.map(c => ({ id: c.id, threadId: c.thread_id, authorId: c.author_id, text: c.text, createdAt: c.created_at })) });
+  res.json({ comments: rows.map(liveCommentView) });
 });
 router.post('/live/:id/comments', requireAuth, requireNotRestricted, (req, res) => {
   const t = db.prepare('SELECT * FROM live_threads WHERE id=?').get(req.params.id);
@@ -54,7 +58,7 @@ router.post('/live/:id/comments', requireAuth, requireNotRestricted, (req, res) 
   if (!text || !String(text).trim()) return res.status(400).json({ error: 'missing_fields', detail: 'text is required' });
   const id = crypto.randomUUID(), now = new Date().toISOString();
   db.prepare('INSERT INTO live_comments (id,thread_id,author_id,text,created_at) VALUES (?,?,?,?,?)').run(id, t.id, req.user.id, String(text), now);
-  const comment = { id, threadId: t.id, authorId: req.user.id, text: String(text), createdAt: now };
+  const comment = liveCommentView(db.prepare('SELECT * FROM live_comments WHERE id=?').get(id));
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'live_comment', comment });
   res.status(201).json({ comment });
 });

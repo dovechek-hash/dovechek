@@ -75,10 +75,11 @@ export function reportCard(r) {
     ? `<div style="margin:8px 0"><img src="${esc(r.photos[0])}" alt="Photo attached to report" style="max-height:180px;border-radius:10px"></div>` : '';
   return `<article class="report-card">
     <h3><a href="#/report/${esc(r.id)}">${esc(r.title)}</a></h3>
-    <div class="report-meta">${loc ? esc(loc) + ' · ' : ''}${timeAgo(r.createdAt)}</div>
+    <div class="report-meta">${loc ? esc(loc) + ' · ' : ''}${timeAgo(r.createdAt)}${r.authorUsername ? ' · by @' + esc(r.authorUsername) : ''}</div>
     <div style="margin-bottom:6px"><span class="tag tag-cat">${esc(r.category)}</span>${severityTag(r.severity)}${statusTag(r.verification)}</div>
     ${photos}
     <p class="report-desc">${esc(r.description || '')}</p>
+    <div class="report-meta">✓ ${r.confirmCount || 0} confirmed · ${r.commentCount || 0} comments</div>
   </article>`;
 }
 export function emptyReports(country) {

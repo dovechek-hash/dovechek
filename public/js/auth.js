@@ -6,8 +6,8 @@ export function isAuthed() { return !!localStorage.getItem('dovechek_token'); }
 export function isModPlus(u) { const r = (u || getUser() || {}).role; return r === 'moderator' || r === 'admin'; }
 export function isAdmin(u) { return (u || getUser() || {}).role === 'admin'; }
 
-export async function register(name, email, password) {
-  const data = await api('/api/auth/register', { method: 'POST', auth: false, body: { name, email, password } });
+export async function register(name, username, email, password) {
+  const data = await api('/api/auth/register', { method: 'POST', auth: false, body: { name, username, email, password } });
   return data; // {user, requiresConfirmation:true}
 }
 export async function confirm(email, code) {

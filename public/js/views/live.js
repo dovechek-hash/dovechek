@@ -59,7 +59,7 @@ export async function renderLive(el) {
         <article class="report-card" data-stream="${esc(s.id)}">
           <span class="live-badge">● Live</span>
           <h3 style="margin-top:8px">${esc(s.title)}</h3>
-          <div class="report-meta">${esc([s.city, s.country].filter(Boolean).join(', '))} · started ${timeAgo(s.createdAt)}${s.author?.name ? ' · by ' + esc(s.author.name) : ''}</div>
+          <div class="report-meta">${esc([s.city, s.country].filter(Boolean).join(', '))} · started ${timeAgo(s.createdAt)}${s.author?.username || s.authorUsername ? ' · by @' + esc(s.author?.username || s.authorUsername) : ''}</div>
           <p class="report-desc">${esc(s.description || '')}</p>
           <div class="comments" data-comments="${esc(s.id)}"><p class="muted small">Loading comments…</p></div>
           ${isAuthed() ? `<form class="composer" data-comment-form="${esc(s.id)}"><input placeholder="Add a live update or comment…" maxlength="1000" required><button class="btn btn-primary btn-sm" type="submit">Post</button></form>` : ''}
@@ -72,7 +72,7 @@ export async function renderLive(el) {
           const cd = await api(`/api/live/${encodeURIComponent(s.id)}/comments`, { auth: false });
           const comments = cd.comments || [];
           cbox.innerHTML = comments.length
-            ? comments.map(c => `<div style="padding:6px 0;border-top:1px solid var(--line-2)"><strong>${esc(c.author?.name || 'Someone')}</strong> <span class="muted small">${timeAgo(c.createdAt)}</span><br>${esc(c.text)}</div>`).join('')
+            ? comments.map(c => `<div style="padding:6px 0;border-top:1px solid var(--line-2)"><strong>${esc(c.authorUsername || c.author?.username ? '@' + (c.authorUsername || c.author.username) : 'Someone')}</strong> <span class="muted small">${timeAgo(c.createdAt)}</span><br>${esc(c.text)}</div>`).join('')
             : '<p class="muted small">No updates yet.</p>';
         } catch { cbox.innerHTML = '<p class="muted small">Comments could not be loaded.</p>'; }
       }

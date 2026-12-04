@@ -46,8 +46,9 @@ function showIncomingCall(call) {
   incomingCallId = call.id;
   const box = document.getElementById('incoming-call');
   document.getElementById('incoming-title').textContent = (call.kind === 'video' ? 'Incoming video call' : 'Incoming audio call');
-  document.getElementById('incoming-sub').textContent = 'From ' + (call.callerName || call.caller?.name || 'a DOVECHEK user') + '.';
-  document.getElementById('incoming-avatar').textContent = String(call.callerName || call.caller?.name || '?').charAt(0).toUpperCase();
+  const callerLabel = call.callerUsername ? '@' + call.callerUsername : 'a DOVECHEK user';
+  document.getElementById('incoming-sub').textContent = 'From ' + callerLabel + '.';
+  document.getElementById('incoming-avatar').textContent = String(call.callerUsername || '?').charAt(0).toUpperCase();
   box.classList.remove('hidden');
 }
 function hideIncomingCall() { incomingCallId = null; document.getElementById('incoming-call').classList.add('hidden'); }

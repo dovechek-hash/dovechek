@@ -26,7 +26,7 @@ export const PRIVACY_HTML = `
 <p>We do not sell your personal information, and we do not use it for advertising.</p>
 
 <h2>3. What other people can see</h2>
-<p><strong>Public by design:</strong> safety reports you submit (title, category, description, country, city, location and photos) are visible to other users of the Service, because the purpose of DOVECHEK is to warn the community. Your name may be shown as the author of a report, live thread or comment. Think before you post: do not include your home address, phone number, or the personal details of anyone else in a public report.</p>
+<p><strong>Public by design:</strong> safety reports you submit (title, category, description, country, city, location and photos) are visible to other users of the Service, because the purpose of DOVECHEK is to warn the community. You appear publicly under a username you choose — your real name is private and is never shown on reports, live threads or comments. Only you and DOVECHEK administrators can see your real name. Think before you post: do not include your home address, phone number, or the personal details of anyone else in a public report.</p>
 <p><strong>Private:</strong> your email address and password are never shown to other users. Your private messages are visible only to you and the other participant. Your profile page shows only your name, country and when you joined.</p>
 
 <h2>4. Photos</h2>

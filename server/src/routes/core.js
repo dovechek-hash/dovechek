@@ -1,8 +1,8 @@
 'use strict';
 const express = require('express');
 const crypto = require('crypto');
-const { db, rowToReport, publicUser, createAlert, logModeration } = require('../db');
-const { requireAuth, requireRole, requireNotRestricted } = require('../auth');
+const { db, rowToReport, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration } = require('../db');
+const { requireAuth, requireRole, requireNotRestricted, lookupUserByToken } = require('../auth');
 const { emergencyFor, CITIES } = require('../services-data');
 const router = express.Router();
 
@@ -26,21 +26,29 @@ function validatePhotos(photos) {
 }
 
 // --- Users ---
-router.get('/users/me', requireAuth, (req, res) => res.json({ user: publicUser(req.user) }));
+router.get('/users/me', requireAuth, (req, res) => res.json({ user: ownUser(req.user) }));
 router.patch('/users/me', requireAuth, (req, res) => {
-  const { name, bio, country, city } = req.body || {};
+  // Real name is NOT editable by the user (accountability for whistleblower reports).
+  const { bio, country, city } = req.body || {};
   const u = req.user;
-  db.prepare('UPDATE users SET name=?, bio=?, country=?, city=? WHERE id=?').run(
-    name !== undefined ? String(name).trim() : u.name,
+  db.prepare('UPDATE users SET bio=?, country=?, city=? WHERE id=?').run(
     bio !== undefined ? String(bio) : (u.bio || ''),
     country !== undefined ? String(country) : (u.country || ''),
     city !== undefined ? String(city) : (u.city || ''), u.id);
-  res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(u.id)) });
+  res.json({ user: ownUser(db.prepare('SELECT * FROM users WHERE id=?').get(u.id)) });
+});
+// Change the public username. Real name (private) is checked against, but never returned.
+router.post('/me/username', requireAuth, (req, res) => {
+  const { username } = req.body || {};
+  const err = validateUsername(username, req.user.name, req.user.id);
+  if (err) return res.status(400).json({ error: err });
+  db.prepare('UPDATE users SET username=? WHERE id=?').run(String(username).trim(), req.user.id);
+  res.json({ user: ownUser(db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id)) });
 });
 router.get('/users/:id', requireAuth, (req, res) => {
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.params.id);
   if (!u) return res.status(404).json({ error: 'not_found' });
-  res.json({ id: u.id, name: u.name, country: u.country || '', createdAt: u.created_at, role: u.role });
+  res.json(publicUser(u));
 });
 
 // --- Countries ---
@@ -94,7 +102,62 @@ router.get('/reports/:id', (req, res) => {
   if (!r) return res.status(404).json({ error: 'not_found' });
   const history = db.prepare('SELECT * FROM verification_history WHERE report_id=? ORDER BY created_at').all(r.id)
     .map(h => ({ id: h.id, status: h.status, note: h.note, actorId: h.actor_id, createdAt: h.created_at }));
-  res.json({ report: { ...rowToReport(r), verificationHistory: history } });
+  // Optional auth: report detail is public, but a logged-in reader gets confirmedByMe.
+  let confirmedByMe = false;
+  const h = req.headers.authorization || '';
+  const me = h.startsWith('Bearer ') ? lookupUserByToken(h.slice(7)) : null;
+  if (me) confirmedByMe = !!db.prepare('SELECT 1 FROM report_confirms WHERE report_id=? AND user_id=?').get(r.id, me.id);
+  res.json({ report: { ...rowToReport(r), confirmedByMe, verificationHistory: history } });
+});
+
+// --- Report comments + confirms ("Confirm — I saw this too") ---
+// There is no like/heart anywhere: confirmation is the only endorsement, and
+// comment deletion by the author or a moderator/admin is the moderation path.
+function commentView(c) {
+  return { id: c.id, reportId: c.report_id, authorId: c.author_id,
+    authorUsername: usernameFor(c.author_id), text: c.text, createdAt: c.created_at };
+}
+router.get('/reports/:id/comments', (req, res) => {
+  const r = db.prepare('SELECT id FROM reports WHERE id=?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: 'not_found' });
+  const rows = db.prepare('SELECT * FROM report_comments WHERE report_id=? ORDER BY created_at ASC').all(r.id);
+  res.json({ comments: rows.map(commentView) });
+});
+router.post('/reports/:id/comments', requireAuth, requireNotRestricted, (req, res) => {
+  const r = db.prepare('SELECT id FROM reports WHERE id=?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: 'not_found' });
+  const { text } = req.body || {};
+  if (!text || !String(text).trim()) return res.status(400).json({ error: 'missing_fields', detail: 'text is required' });
+  if (String(text).length > 1000) return res.status(400).json({ error: 'comment_too_long', detail: 'Comments are limited to 1000 characters' });
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  db.prepare('INSERT INTO report_comments (id,report_id,author_id,text,created_at) VALUES (?,?,?,?,?)')
+    .run(id, r.id, req.user.id, String(text), now);
+  res.status(201).json({ comment: commentView(db.prepare('SELECT * FROM report_comments WHERE id=?').get(id)) });
+});
+router.delete('/reports/:id/comments/:commentId', requireAuth, (req, res) => {
+  const c = db.prepare('SELECT * FROM report_comments WHERE id=? AND report_id=?').get(req.params.commentId, req.params.id);
+  if (!c) return res.status(404).json({ error: 'not_found' });
+  const isMod = req.user.role === 'moderator' || req.user.role === 'admin';
+  if (c.author_id !== req.user.id && !isMod) return res.status(403).json({ error: 'forbidden' });
+  db.prepare('DELETE FROM report_comments WHERE id=?').run(c.id);
+  if (isMod && c.author_id !== req.user.id) logModeration(req.user.id, 'comment_delete', 'report_comment', c.id, '');
+  res.json({ ok: true });
+});
+router.post('/reports/:id/confirm', requireAuth, requireNotRestricted, (req, res) => {
+  const r = db.prepare('SELECT id FROM reports WHERE id=?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: 'not_found' });
+  const existing = db.prepare('SELECT 1 FROM report_confirms WHERE report_id=? AND user_id=?').get(r.id, req.user.id);
+  let confirmed;
+  if (existing) {
+    db.prepare('DELETE FROM report_confirms WHERE report_id=? AND user_id=?').run(r.id, req.user.id);
+    confirmed = false;
+  } else {
+    db.prepare('INSERT INTO report_confirms (report_id,user_id,created_at) VALUES (?,?,?)')
+      .run(r.id, req.user.id, new Date().toISOString());
+    confirmed = true;
+  }
+  const confirmCount = db.prepare('SELECT COUNT(*) c FROM report_confirms WHERE report_id=?').get(r.id).c;
+  res.json({ confirmed, confirmCount });
 });
 
 router.post('/reports/:id/flag', requireAuth, (req, res) => {

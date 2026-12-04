@@ -17,9 +17,10 @@ router.patch('/alerts/:id/read', requireAuth, (req, res) => {
 });
 
 // Admin / moderation
+// Admin-only: real name is visible here (and only here) alongside the username.
 router.get('/admin/users', requireAuth, requireRole('admin'), (req, res) => {
   const rows = db.prepare('SELECT * FROM users ORDER BY created_at DESC').all();
-  res.json({ users: rows.map(publicUser) });
+  res.json({ users: rows.map(u => ({ ...publicUser(u), name: u.name })) });
 });
 router.post('/admin/users/:id/role', requireAuth, requireRole('admin'), (req, res) => {
   const { role } = req.body || {};

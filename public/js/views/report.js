@@ -1,7 +1,7 @@
 // Report view: submit a report (up to 4 photos as base64), route safety checker,
 // nearby emergency services, and the single-report detail page.
 import { api, COUNTRIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo } from '../api.js';
-import { isAuthed, currentUser, friendlyError } from '../auth.js';
+import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js';
 import { toast } from '../app.js';
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -223,6 +223,12 @@ export async function renderReportDetail(el, id) {
         <span class="small muted"> Flag it if the information looks wrong or harmful — moderators will review it.</span>` : '<p class="small muted"><a href="#/auth">Sign in</a> to flag this report.</p>'}
       </div>
       <div id="msg-box" style="margin-top:12px"></div>
+      <div id="confirm-box" style="margin-top:18px"></div>
+      <section id="comments-section" style="margin-top:18px">
+        <h3>Comments</h3>
+        <div id="comments-list"><p class="muted">Loading comments…</p></div>
+        <div id="comment-composer" style="margin-top:12px"></div>
+      </section>
     </div>`;
   const flagBtn = el.querySelector('#flag-btn');
   if (flagBtn) {
@@ -243,7 +249,7 @@ export async function renderReportDetail(el, id) {
     let authorName = 'the author';
     try {
       const u = await api('/api/users/' + encodeURIComponent(r.authorId));
-      if (u && u.name) authorName = u.name;
+      if (u && u.username) authorName = '@' + u.username;
     } catch { /* fall back to the generic label */ }
     msgBox.innerHTML = `<button class="btn btn-primary btn-sm" type="button" id="msg-author-btn">Message ${esc(authorName)}</button>
       <span class="small muted"> Ask ${esc(authorName)} for more details about this report.</span>`;
@@ -257,5 +263,87 @@ export async function renderReportDetail(el, id) {
         else toast('Could not open the conversation.');
       } catch (err) { toast(friendlyError(err)); msgBtn.disabled = false; }
     });
+  }
+
+  // "Confirm — I saw this too" (toggle, not a like): confirms the report is real.
+  const confirmBox = el.querySelector('#confirm-box');
+  let confirmed = !!r.confirmedByMe;
+  let confirmCount = typeof r.confirmCount === 'number' ? r.confirmCount : 0;
+  function renderConfirmBtn() {
+    confirmBox.innerHTML = `<button class="btn ${confirmed ? 'btn-primary' : 'btn-outline'}" type="button" id="confirm-btn" aria-pressed="${confirmed ? 'true' : 'false'}">${confirmed ? 'Confirmed — I saw this too' : 'Confirm — I saw this too'} (${confirmCount})</button>
+      <span class="small muted"> ${confirmCount === 1 ? '1 person confirmed this report.' : confirmCount + ' people confirmed this report.'}</span>`;
+    const btn = el.querySelector('#confirm-btn');
+    btn.addEventListener('click', async () => {
+      if (!isAuthed()) { toast('Sign in to confirm this report.'); return; }
+      btn.disabled = true;
+      try {
+        const data = await api(`/api/reports/${encodeURIComponent(id)}/confirm`, { method: 'POST' });
+        confirmed = !!data.confirmed;
+        if (typeof data.confirmCount === 'number') confirmCount = data.confirmCount;
+        renderConfirmBtn();
+      } catch (err) { toast(friendlyError(err)); btn.disabled = false; }
+    });
+  }
+  renderConfirmBtn();
+
+  // Comments on this report.
+  const commentsList = el.querySelector('#comments-list');
+  const composerBox = el.querySelector('#comment-composer');
+  function commentHtml(c) {
+    const author = c.authorUsername || c.author?.username ? '@' + esc(c.authorUsername || c.author.username) : 'Someone';
+    const canDelete = me && (c.authorId === me.id || isModPlus(me));
+    return `<div style="padding:8px 0;border-top:1px solid var(--line-2)"><strong>${author}</strong> <span class="muted small">${timeAgo(c.createdAt)}</span>${canDelete ? ` <button class="btn btn-outline btn-sm" type="button" data-delete-comment="${esc(c.id)}">Delete</button>` : ''}<br>${esc(c.text)}</div>`;
+  }
+  async function loadComments() {
+    try {
+      const data = await api(`/api/reports/${encodeURIComponent(id)}/comments`);
+      const comments = data.comments || [];
+      commentsList.innerHTML = comments.length
+        ? comments.map(commentHtml).join('')
+        : '<p class="muted">No comments yet — be the first to share what you saw.</p>';
+    } catch {
+      commentsList.innerHTML = '<p class="muted">Comments could not be loaded.</p>';
+    }
+  }
+  await loadComments();
+
+  commentsList.addEventListener('click', async (e) => {
+    const delBtn = e.target.closest('[data-delete-comment]');
+    if (!delBtn) return;
+    if (!window.confirm('Delete this comment?')) return;
+    delBtn.disabled = true;
+    try {
+      await api(`/api/reports/${encodeURIComponent(id)}/comments/${encodeURIComponent(delBtn.dataset.deleteComment)}`, { method: 'DELETE' });
+      toast('Comment deleted.');
+      await loadComments();
+    } catch (err) { toast(friendlyError(err)); delBtn.disabled = false; }
+  });
+
+  if (isAuthed()) {
+    composerBox.innerHTML = `
+      <form id="comment-form">
+        <div id="comment-error" class="error-box hidden"></div>
+        <div class="field"><label for="comment-text">Add a comment</label>
+          <textarea id="comment-text" maxlength="1000" style="min-height:70px" placeholder="What did you see? (max 1000 characters)"></textarea></div>
+        <button class="btn btn-primary btn-sm" type="submit">Post comment</button>
+      </form>`;
+    el.querySelector('#comment-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = el.querySelector('#comment-error');
+      errBox.classList.add('hidden');
+      const text = el.querySelector('#comment-text').value.trim();
+      if (!text) { errBox.textContent = 'Write a comment first.'; errBox.classList.remove('hidden'); return; }
+      if (text.length > 1000) { errBox.textContent = 'Comments are limited to 1000 characters.'; errBox.classList.remove('hidden'); return; }
+      const btn = el.querySelector('#comment-form button[type="submit"]');
+      btn.disabled = true;
+      try {
+        await api(`/api/reports/${encodeURIComponent(id)}/comments`, { method: 'POST', body: { text } });
+        el.querySelector('#comment-text').value = '';
+        await loadComments();
+      } catch (err) { errBox.textContent = friendlyError(err); errBox.classList.remove('hidden'); }
+      finally { btn.disabled = false; }
+    });
+  } else {
+    composerBox.innerHTML = '<p class="small muted"><a href="#/auth">Sign in</a> to add a comment.</p>';
   }
 }

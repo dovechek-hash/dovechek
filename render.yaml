@@ -32,3 +32,7 @@ services:
         sync: false
       - key: SMTP_FROM
         value: DOVECHEK <noreply@dovechek.com>
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false

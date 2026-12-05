@@ -2,6 +2,7 @@
 import { register, confirm, login, forgot, resetPassword, friendlyError } from '../auth.js';
 import { navigate } from '../router.js';
 import { toast } from '../app.js';
+import { attachPasswordToggle } from '../passwordToggle.js';
 
 let mode = 'signin'; // signin | signup | confirm | forgot | reset
 let pendingEmail = '';
@@ -97,6 +98,7 @@ export async function renderAuth(el) {
     </form>`; }
 
   function bindSignin() {
+    attachPasswordToggle(el.querySelector('#si-pass'));
     el.querySelector('#f-signin').addEventListener('submit', async (e) => {
       e.preventDefault(); clearMsg();
       const email = el.querySelector('#si-email').value.trim();
@@ -128,6 +130,7 @@ export async function renderAuth(el) {
     return friendlyError(err);
   }
   function bindSignup() {
+    attachPasswordToggle(el.querySelector('#su-pass'));
     el.querySelector('#f-signup').addEventListener('submit', async (e) => {
       e.preventDefault(); clearMsg();
       const name = el.querySelector('#su-name').value.trim();
@@ -171,6 +174,7 @@ export async function renderAuth(el) {
     el.querySelector('#link-back-signin').addEventListener('click', (e) => { e.preventDefault(); setTab('signin'); });
   }
   function bindReset() {
+    attachPasswordToggle(el.querySelector('#rs-pass'));
     el.querySelector('#f-reset').addEventListener('submit', async (e) => {
       e.preventDefault(); clearMsg();
       const code = el.querySelector('#rs-code').value.trim();
@@ -187,4 +191,11 @@ export async function renderAuth(el) {
   el.querySelector('#tab-signin').addEventListener('click', () => setTab('signin'));
   el.querySelector('#tab-signup').addEventListener('click', () => setTab('signup'));
   setTab(mode);
+  // Arriving here after an inactivity auto-logout: explain what happened.
+  try {
+    if (sessionStorage.getItem('dovechek_inactivity_logout') === '1') {
+      sessionStorage.removeItem('dovechek_inactivity_logout');
+      showOk('You were signed out after 5 minutes of inactivity. Please sign in again.');
+    }
+  } catch { /* private mode */ }
 }

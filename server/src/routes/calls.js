@@ -5,12 +5,38 @@ const { db, usernameFor } = require('../db');
 const { requireAuth } = require('../auth');
 const router = express.Router();
 
-const ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-  { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-  { urls: 'turns:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+// TURN relay: your own private Metered relay when TURN_USERNAME and
+// TURN_CREDENTIAL are set (Render Environment — never commit the credential),
+// otherwise the public Open Relay servers. TURN_URLS is optional
+// (comma-separated); it defaults to Metered's global relay.
+const METERED_TURN_URLS = [
+  'turn:global.relay.metered.ca:80',
+  'turn:global.relay.metered.ca:80?transport=tcp',
+  'turn:global.relay.metered.ca:443',
+  'turns:global.relay.metered.ca:443',
+  'turns:global.relay.metered.ca:443?transport=tcp',
 ];
+
+function buildIceServers() {
+  const username = (process.env.TURN_USERNAME || '').trim();
+  const credential = (process.env.TURN_CREDENTIAL || '').trim();
+  if (username && credential) {
+    const urls = (process.env.TURN_URLS || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const turnUrls = urls.length ? urls : METERED_TURN_URLS;
+    return [
+      { urls: 'stun:stun.relay.metered.ca:80' },
+      ...turnUrls.map((u) => ({ urls: u, username, credential })),
+    ];
+  }
+  return [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turns:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+  ];
+}
+
+const ICE_SERVERS = buildIceServers();
 
 function callView(c) {
   return { id: c.id, callerId: c.caller_id, callerUsername: usernameFor(c.caller_id), calleeId: c.callee_id, calleeUsername: usernameFor(c.callee_id), kind: c.kind, status: c.status, createdAt: c.created_at, updatedAt: c.updated_at };

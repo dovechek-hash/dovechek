@@ -250,3 +250,11 @@ table.admin-table{width:100%;border-collapse:collapse;font-size:.92rem}
 .stat-row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;text-align:center;margin:16px 0}
 .stat-row b{display:block;font-size:1.4rem;color:var(--navy)}
 .stat-row span{font-size:.82rem;color:var(--muted)}
+
+/* ---------- Password show/hide toggle (eye button inside the field) ---------- */
+.pw-wrap{position:relative;display:block}
+.pw-wrap input{padding-right:42px}
+.pw-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;padding:6px;cursor:pointer;color:var(--muted);display:flex;align-items:center;line-height:0}
+.pw-toggle:hover{color:var(--navy)}
+.pw-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:6px}
+.pw-toggle svg{display:block}

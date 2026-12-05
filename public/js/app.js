@@ -3,6 +3,21 @@ import { initRouter, navigate, route } from './router.js';
 import { currentUser, isAuthed, logout, refreshMe } from './auth.js';
 import { api } from './api.js';
 import { connectWs, disconnectWs, onWsMessage } from './ws.js';
+import { createInactivityWatcher } from './inactivity.js';
+
+// Auto-logout after 5 minutes with no interaction (click, tap, keypress,
+// scroll). Runs only while signed in; the auth listener below starts/stops it.
+const inactivity = createInactivityWatcher({
+  onTimeout: async () => {
+    // A live call is genuine activity — never sign someone out mid-call.
+    if (location.hash.startsWith('#/call/')) { inactivity.poke(); return; }
+    inactivity.stop();
+    try { sessionStorage.setItem('dovechek_inactivity_logout', '1'); } catch { /* private mode */ }
+    await logout(); // ends the session server-side too, then fires dovechek:auth
+    toast('Signed out after 5 minutes of inactivity.');
+    navigate('#/auth');
+  },
+});
 
 export function toast(msg, ms = 3500) {
   const t = document.getElementById('toast');
@@ -69,6 +84,7 @@ onWsMessage((data) => {
   // Backend event names (underscore): call_incoming, call_update, report_created,
   // report_verified. See server/src/ws.js and the route broadcasts.
   if (data.type === 'call_incoming' && data.call && data.call.status === 'ringing') {
+    inactivity.poke(); // a ringing call is activity — don't time out while it rings
     showIncomingCall(data.call);
   }
   if (data.type === 'call_update' && data.call && ['ended', 'declined'].includes(data.call.status)) {
@@ -84,11 +100,11 @@ onWsMessage((data) => {
 
 window.addEventListener('dovechek:auth', () => {
   syncTopbar();
-  if (isAuthed()) { connectWs(); refreshAlertsBadge(); } else { disconnectWs(); refreshAlertsBadge(); }
+  if (isAuthed()) { connectWs(); refreshAlertsBadge(); inactivity.start(); } else { disconnectWs(); refreshAlertsBadge(); inactivity.stop(); }
 });
 
 window.addEventListener('dovechek:alerts-read', refreshAlertsBadge);
 
 initRouter();
 syncTopbar();
-if (isAuthed()) { refreshMe().then(syncTopbar); connectWs(); refreshAlertsBadge(); }
+if (isAuthed()) { refreshMe().then(syncTopbar); connectWs(); refreshAlertsBadge(); inactivity.start(); }

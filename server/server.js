@@ -4,6 +4,7 @@
 const path = require('path');
 const express = require('express');
 const http = require('http');
+const { startNewsRefresh } = require('./src/news');
 
 const app = express();
 app.use(express.json({ limit: '15mb' }));
@@ -41,4 +42,6 @@ server.listen(PORT, () => {
   console.log(`DOVECHEK server listening on port ${PORT}`);
   console.log(`DEV_MODE=${process.env.DEV_MODE || '(unset)'} — dev outbox ${process.env.DEV_MODE === '1' ? 'ENABLED at /api/dev/outbox' : 'disabled'}`);
   console.log(`SMTP ${process.env.SMTP_HOST ? 'configured (' + process.env.SMTP_HOST + ')' : 'not configured — codes go to console/dev outbox'}`);
+  // Safety news: first refresh shortly after boot, then every 30 minutes.
+  startNewsRefresh();
 });

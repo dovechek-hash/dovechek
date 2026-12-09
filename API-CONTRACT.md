@@ -118,16 +118,31 @@ API-CONTRACT.md    # this file
 ## Live reporting
 
 - `POST /api/live` (auth) `{title, description, location:{lat,lng,address}, country, city}`
-  → `201 {stream}`. `GET /api/live` → active/recent live incident threads.
+  → `201 {stream}`. `GET /api/live` → active live incident threads by default;
+  `?status=all` lists everything, `?status=ended` lists ended threads only.
+- `POST /api/live/:id/end` (auth, thread author or admin) → `200 {stream}`.
 - `POST /api/live/:id/comments` (auth) `{text}`; `GET /api/live/:id/comments`.
+- Live comment moderation: `POST /api/live/:threadId/comments/:commentId/flag`
+  (auth) flags a comment for review (one flag per user per comment);
+  `DELETE /api/live/:threadId/comments/:commentId` (auth — comment author,
+  thread author, or moderator/admin) deletes it. Moderators review flags at
+  `GET /api/admin/live-flags` and resolve them at
+  `POST /api/admin/live-flags/:id/resolve` `{reason, deleteComment?}`.
 - Live = real-time text updates + comments. Real live *video* streaming needs a
   media server and is OUT of scope — say so in README/DEPLOY, do not fake it.
 
 ## News feeds
 
-- `GET /api/news?country=` → `{articles:[{title, url, source, publishedAt}]}`.
-  Server fetches Google News RSS (no key needed) for safety-related queries,
-  caches 15 min. If the fetch fails, return `{articles:[]}` — never invent articles.
+- `GET /api/news?country=&source=` →
+  `{articles:[{title, url, source, publishedAt}], sources:[{name, country}]}`.
+  Server fetches RSS (no key needed) from 7 named publishers — CBC, Global
+  News, BBC, Premium Times, Vanguard, Channels TV, NPR — refreshed every
+  30 minutes and stored in SQLite (`news_articles`), so the feed survives
+  restarts. `?country=` filters to that country's publishers; `?source=`
+  filters to one publisher. Each source is fetched independently: if one feed
+  fails (e.g. a 403), it contributes nothing new but the other sources still
+  show. If a fetch fails, return stored articles (or `{articles:[]}` when
+  none are stored) — never invent articles.
 
 ## Countries
 

@@ -26,7 +26,17 @@ function threadView(t) {
     country: t.country, city: t.city, status: t.status, createdAt: t.created_at, updatedAt: t.updated_at };
 }
 router.get('/live', (req, res) => {
-  const rows = db.prepare('SELECT * FROM live_threads ORDER BY created_at DESC LIMIT 50').all();
+  // Active threads by default; ?status=all lists everything, ?status=ended
+  // lists ended threads only.
+  const status = String(req.query.status || 'active').toLowerCase();
+  let rows;
+  if (status === 'all') {
+    rows = db.prepare('SELECT * FROM live_threads ORDER BY created_at DESC LIMIT 50').all();
+  } else if (status === 'ended') {
+    rows = db.prepare(`SELECT * FROM live_threads WHERE status='ended' ORDER BY updated_at DESC LIMIT 50`).all();
+  } else {
+    rows = db.prepare(`SELECT * FROM live_threads WHERE status='active' ORDER BY created_at DESC LIMIT 50`).all();
+  }
   res.json({ streams: rows.map(threadView) });
 });
 router.get('/live/:id', (req, res) => {
@@ -63,10 +73,46 @@ router.post('/live/:id/comments', requireAuth, requireNotRestricted, (req, res) 
   res.status(201).json({ comment });
 });
 
-// News (Google News RSS, server-side; [] on failure)
+// Flag a live comment for moderator review (any signed-in user; one flag per
+// user per comment — repeats are ignored, not errors).
+router.post('/live/:threadId/comments/:commentId/flag', requireAuth, (req, res) => {
+  const t = db.prepare('SELECT * FROM live_threads WHERE id=?').get(req.params.threadId);
+  if (!t) return res.status(404).json({ error: 'not_found' });
+  const c = db.prepare('SELECT * FROM live_comments WHERE id=? AND thread_id=?').get(req.params.commentId, t.id);
+  if (!c) return res.status(404).json({ error: 'not_found' });
+  const { reason } = req.body || {};
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  const info = db.prepare(`INSERT OR IGNORE INTO live_comment_flags
+    (id,comment_id,thread_id,user_id,reason,status,created_at) VALUES (?,?,?,?,?,'open',?)`)
+    .run(id, c.id, t.id, req.user.id, String(reason || '').slice(0, 500), now);
+  res.status(201).json({ ok: true, already: info.changes === 0 });
+});
+
+// Delete a live comment: its author, the thread author, or a moderator/admin.
+// Any flags on the comment are removed with it.
+router.delete('/live/:threadId/comments/:commentId', requireAuth, (req, res) => {
+  const t = db.prepare('SELECT * FROM live_threads WHERE id=?').get(req.params.threadId);
+  if (!t) return res.status(404).json({ error: 'not_found' });
+  const c = db.prepare('SELECT * FROM live_comments WHERE id=? AND thread_id=?').get(req.params.commentId, t.id);
+  if (!c) return res.status(404).json({ error: 'not_found' });
+  const isMod = req.user.role === 'moderator' || req.user.role === 'admin';
+  if (c.author_id !== req.user.id && t.author_id !== req.user.id && !isMod) {
+    return res.status(403).json({ error: 'forbidden' });
+  }
+  if (isMod && c.author_id !== req.user.id) {
+    const { logModeration } = require('../db');
+    logModeration(req.user.id, 'live_comment_delete', 'live_comment', c.id, 'Deleted by moderator');
+  }
+  db.prepare('DELETE FROM live_comment_flags WHERE comment_id=?').run(c.id);
+  db.prepare('DELETE FROM live_comments WHERE id=?').run(c.id);
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'live_comment_deleted', threadId: t.id, commentId: c.id });
+  res.json({ ok: true });
+});
+
+// News (7 named publishers, server-side RSS; [] on failure — never invent)
 router.get('/news', async (req, res) => {
-  const articles = await fetchNews(req.query.country || '');
-  res.json({ articles });
+  const result = await fetchNews(req.query.country || '', req.query.source || '');
+  res.json(result);
 });
 
 // Dev outbox — ONLY when DEV_MODE=1

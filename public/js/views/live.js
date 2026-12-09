@@ -2,7 +2,7 @@
 // Live video streaming is out of scope (needs a media server) — this is
 // real-time text updates + comments, and the UI says so plainly.
 import { api, COUNTRIES, esc, timeAgo } from '../api.js';
-import { isAuthed, friendlyError } from '../auth.js';
+import { isAuthed, currentUser, friendlyError } from '../auth.js';
 import { onWsMessage } from '../ws.js';
 import { toast } from '../app.js';
 
@@ -47,6 +47,8 @@ export async function renderLive(el) {
   }
 
   const box = el.querySelector('#live-list');
+  const me = currentUser();
+  const canMod = me && (me.role === 'moderator' || me.role === 'admin');
   async function load() {
     try {
       const data = await api('/api/live', { auth: false });
@@ -59,10 +61,11 @@ export async function renderLive(el) {
         <article class="report-card" data-stream="${esc(s.id)}">
           <span class="live-badge">● Live</span>
           <h3 style="margin-top:8px">${esc(s.title)}</h3>
-          <div class="report-meta">${esc([s.city, s.country].filter(Boolean).join(', '))} · started ${timeAgo(s.createdAt)}${s.author?.username || s.authorUsername ? ' · by @' + esc(s.author?.username || s.authorUsername) : ''}</div>
+          <div class="report-meta">${esc([s.city, s.country].filter(Boolean).join(', '))} · started ${timeAgo(s.createdAt)}${s.authorUsername ? ' · by @' + esc(s.authorUsername) : ''}</div>
           <p class="report-desc">${esc(s.description || '')}</p>
           <div class="comments" data-comments="${esc(s.id)}"><p class="muted small">Loading comments…</p></div>
           ${isAuthed() ? `<form class="composer" data-comment-form="${esc(s.id)}"><input placeholder="Add a live update or comment…" maxlength="1000" required><button class="btn btn-primary btn-sm" type="submit">Post</button></form>` : ''}
+          ${me && (s.authorId === me.id || me.role === 'admin') ? `<div style="margin-top:10px"><button class="btn btn-outline btn-sm" type="button" data-end-thread="${esc(s.id)}">End live thread</button></div>` : ''}
         </article>`).join('');
       // Load comments for each thread.
       for (const s of streams) {
@@ -72,7 +75,12 @@ export async function renderLive(el) {
           const cd = await api(`/api/live/${encodeURIComponent(s.id)}/comments`, { auth: false });
           const comments = cd.comments || [];
           cbox.innerHTML = comments.length
-            ? comments.map(c => `<div style="padding:6px 0;border-top:1px solid var(--line-2)"><strong>${esc(c.authorUsername || c.author?.username ? '@' + (c.authorUsername || c.author.username) : 'Someone')}</strong> <span class="muted small">${timeAgo(c.createdAt)}</span><br>${esc(c.text)}</div>`).join('')
+            ? comments.map(c => {
+              const authorLabel = '@' + (c.authorUsername || 'someone');
+              const canDelete = me && (c.authorId === me.id || s.authorId === me.id || canMod);
+              return `<div style="padding:6px 0;border-top:1px solid var(--line-2)"><strong>${esc(authorLabel)}</strong> <span class="muted small">${timeAgo(c.createdAt)}</span><br>${esc(c.text)}
+                <div class="muted small" style="margin-top:2px">${isAuthed() ? `<button type="button" class="linklike" data-flag-comment="${esc(c.id)}" data-thread="${esc(s.id)}">Flag</button>` : ''}${canDelete ? ` <button type="button" class="linklike" data-delete-comment="${esc(c.id)}" data-thread="${esc(s.id)}">Delete</button>` : ''}</div></div>`;
+            }).join('')
             : '<p class="muted small">No updates yet.</p>';
         } catch { cbox.innerHTML = '<p class="muted small">Comments could not be loaded.</p>'; }
       }
@@ -81,6 +89,41 @@ export async function renderLive(el) {
     }
   }
   await load();
+
+  box.addEventListener('click', async (e) => {
+    const endBtn = e.target.closest('[data-end-thread]');
+    if (endBtn) {
+      if (!confirm('End this live thread? It will no longer appear as live.')) return;
+      endBtn.disabled = true;
+      try {
+        await api(`/api/live/${encodeURIComponent(endBtn.dataset.endThread)}/end`, { method: 'POST', body: {} });
+        toast('Live thread ended.');
+        await load();
+      } catch (err) { toast(friendlyError(err)); endBtn.disabled = false; }
+      return;
+    }
+    const flagBtn = e.target.closest('[data-flag-comment]');
+    if (flagBtn) {
+      flagBtn.disabled = true;
+      try {
+        await api(`/api/live/${encodeURIComponent(flagBtn.dataset.thread)}/comments/${encodeURIComponent(flagBtn.dataset.flagComment)}/flag`, { method: 'POST', body: {} });
+        flagBtn.textContent = 'Flagged';
+        toast('Thanks — a moderator will review this comment.');
+      } catch (err) { toast(friendlyError(err)); flagBtn.disabled = false; }
+      return;
+    }
+    const delBtn = e.target.closest('[data-delete-comment]');
+    if (delBtn) {
+      if (!confirm('Delete this comment?')) return;
+      delBtn.disabled = true;
+      try {
+        await api(`/api/live/${encodeURIComponent(delBtn.dataset.thread)}/comments/${encodeURIComponent(delBtn.dataset.deleteComment)}`, { method: 'DELETE' });
+        toast('Comment deleted.');
+        await load();
+      } catch (err) { toast(friendlyError(err)); delBtn.disabled = false; }
+      return;
+    }
+  });
 
   box.addEventListener('submit', async (e) => {
     const f = e.target.closest('[data-comment-form]');
@@ -97,8 +140,9 @@ export async function renderLive(el) {
   });
 
   const off = onWsMessage((d) => {
-    // Backend emits live_created {stream} and live_comment {comment}.
-    if (d.type === 'live_comment' || d.type === 'live_created') load();
+    // Backend emits live_created {stream}, live_comment {comment} and
+    // live_comment_deleted {threadId, commentId}.
+    if (d.type === 'live_comment' || d.type === 'live_created' || d.type === 'live_comment_deleted') load();
   });
   const poll = setInterval(() => { if (document.body.contains(box)) load(); else { clearInterval(poll); off(); } }, 15000);
 }

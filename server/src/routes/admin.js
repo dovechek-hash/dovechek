@@ -54,6 +54,42 @@ router.post('/admin/flags/:id/resolve', requireAuth, requireRole('moderator', 'a
   logModeration(req.user.id, 'flag_resolve', 'flag', f.id, String(reason || ''));
   res.json({ ok: true });
 });
+
+// Live comment flags (moderator/admin): list open flags with the flagged
+// comment and thread for review.
+router.get('/admin/live-flags', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
+  const rows = db.prepare(`SELECT f.*, c.text AS comment_text, c.author_id AS comment_author,
+      t.title AS thread_title, u.username AS flagged_by_username
+    FROM live_comment_flags f
+    LEFT JOIN live_comments c ON c.id=f.comment_id
+    LEFT JOIN live_threads t ON t.id=f.thread_id
+    LEFT JOIN users u ON u.id=f.user_id
+    ORDER BY f.created_at DESC LIMIT 200`).all();
+  res.json({ flags: rows.map(f => ({ id: f.id, commentId: f.comment_id, threadId: f.thread_id,
+    commentText: f.comment_text || '', commentAuthorId: f.comment_author || '',
+    threadTitle: f.thread_title || '', flaggedByUsername: f.flagged_by_username || '',
+    reason: f.reason, status: f.status, createdAt: f.created_at,
+    resolvedBy: f.resolved_by, resolvedAt: f.resolved_at })) });
+});
+// Resolve a live comment flag. With deleteComment=true the flagged comment is
+// removed as well (its other flags go with it); either way the action is logged.
+router.post('/admin/live-flags/:id/resolve', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
+  const f = db.prepare('SELECT * FROM live_comment_flags WHERE id=?').get(req.params.id);
+  if (!f) return res.status(404).json({ error: 'not_found' });
+  const { reason, deleteComment } = req.body || {};
+  const now = new Date().toISOString();
+  if (deleteComment) {
+    db.prepare('DELETE FROM live_comment_flags WHERE comment_id=?').run(f.comment_id);
+    db.prepare('DELETE FROM live_comments WHERE id=?').run(f.comment_id);
+    logModeration(req.user.id, 'live_comment_delete', 'live_comment', f.comment_id, String(reason || ''));
+    if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'live_comment_deleted', threadId: f.thread_id, commentId: f.comment_id });
+  } else {
+    db.prepare('UPDATE live_comment_flags SET status=?, resolved_by=?, resolved_at=? WHERE id=?')
+      .run('resolved', req.user.id, now, f.id);
+  }
+  logModeration(req.user.id, 'live_flag_resolve', 'live_comment_flag', f.id, String(reason || ''));
+  res.json({ ok: true });
+});
 router.get('/admin/log', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
   const rows = db.prepare('SELECT * FROM moderation_log ORDER BY created_at DESC LIMIT 200').all();
   res.json({ log: rows.map(l => ({ id: l.id, actorId: l.actor_id, action: l.action, targetType: l.target_type, targetId: l.target_id, reason: l.reason, createdAt: l.created_at })) });

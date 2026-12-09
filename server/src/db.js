@@ -91,6 +91,17 @@ CREATE TABLE IF NOT EXISTS live_comments (
   id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES live_threads(id),
   author_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS live_comment_flags (
+  id TEXT PRIMARY KEY, comment_id TEXT NOT NULL REFERENCES live_comments(id),
+  thread_id TEXT NOT NULL REFERENCES live_threads(id),
+  user_id TEXT NOT NULL REFERENCES users(id), reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL,
+  resolved_by TEXT, resolved_at TEXT
+);
+CREATE TABLE IF NOT EXISTS news_articles (
+  url TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL,
+  published_at TEXT, fetched_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS report_comments (
   id TEXT PRIMARY KEY, report_id TEXT NOT NULL REFERENCES reports(id),
   author_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at TEXT NOT NULL
@@ -106,6 +117,9 @@ CREATE INDEX IF NOT EXISTS idx_reports_created ON reports(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_user ON alerts(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_signals_call ON call_signals(call_id, id);
+CREATE INDEX IF NOT EXISTS idx_news_source ON news_articles(source, fetched_at DESC);
+CREATE INDEX IF NOT EXISTS idx_live_flags_status ON live_comment_flags(status, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_live_flags_unique ON live_comment_flags(comment_id, user_id);
 `);
 
 // Username migration: users.username is the public handle; users.name stays the

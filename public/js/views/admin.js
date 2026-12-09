@@ -93,6 +93,19 @@ export async function renderAdmin(el) {
       } catch (err) { toast(friendlyError(err) + ' — the flag may need to be handled from the report page.'); }
       return;
     }
+    const liveFlagBtn = e.target.closest('[data-live-flag-resolve], [data-live-flag-resolve-delete]');
+    if (liveFlagBtn) {
+      const del = liveFlagBtn.hasAttribute('data-live-flag-resolve-delete');
+      const id = liveFlagBtn.dataset.liveFlagResolve || liveFlagBtn.dataset.liveFlagResolveDelete;
+      const reason = prompt(del ? 'Resolution note (the comment will be deleted; recorded in the moderation log):' : 'Resolution note (recorded in the moderation log):');
+      if (reason === null) return;
+      try {
+        await api(`/api/admin/live-flags/${encodeURIComponent(id)}/resolve`, { method: 'POST', body: { reason: reason.trim() || 'Reviewed by moderator', deleteComment: del } });
+        toast(del ? 'Flag resolved and comment deleted.' : 'Flag resolved.');
+        loadPanel();
+      } catch (err) { toast(friendlyError(err)); }
+      return;
+    }
     const roleBtn = e.target.closest('[data-role]');
     if (roleBtn) {
       const reason = prompt(`Change this user's role to "${roleBtn.dataset.role}"? A reason is recorded in the moderation log.`);
@@ -120,14 +133,31 @@ export async function renderAdmin(el) {
   async function renderFlags() {
     panel.innerHTML = '<p class="muted">Loading flags…</p>';
     try {
-      const data = await api('/api/admin/flags');
+      const [data, liveData] = await Promise.all([
+        api('/api/admin/flags'),
+        api('/api/admin/live-flags'),
+      ]);
       const flags = data.flags || [];
-      if (!flags.length) { panel.innerHTML = `<div class="empty"><strong>No flags waiting</strong><p>When a member flags a report, it appears here for review.</p></div>`; return; }
-      panel.innerHTML = `<div class="card">${flags.map(f => `
-        <div class="log-item"><p><strong>Flagged report:</strong> <a href="#/report/${esc(f.reportId || f.targetId || '')}">${esc(f.reportTitle || f.reportId || f.targetId || 'Report')}</a></p>
-        <p>Reason: ${esc(f.reason || 'No reason given')}</p>
-        <div class="meta">Flagged ${timeAgo(f.createdAt)}${f.flaggedBy?.username || f.flaggedByUsername ? ' by @' + esc(f.flaggedBy?.username || f.flaggedByUsername) : ''}</div>
-        <button class="btn btn-outline btn-sm" type="button" data-flag-resolve="${esc(f.id)}" style="margin-top:8px">Resolve flag</button></div>`).join('')}</div>`;
+      const liveFlags = (liveData.flags || []).filter(f => f.status === 'open');
+      if (!flags.length && !liveFlags.length) {
+        panel.innerHTML = `<div class="empty"><strong>No flags waiting</strong><p>When a member flags a report or a live comment, it appears here for review.</p></div>`;
+        return;
+      }
+      panel.innerHTML = `
+        ${flags.length ? `<div class="card"><h3 style="margin-top:0">Report flags</h3>${flags.map(f => `
+          <div class="log-item"><p><strong>Flagged report:</strong> <a href="#/report/${esc(f.reportId || f.targetId || '')}">${esc(f.reportTitle || f.reportId || f.targetId || 'Report')}</a></p>
+          <p>Reason: ${esc(f.reason || 'No reason given')}</p>
+          <div class="meta">Flagged ${timeAgo(f.createdAt)}${f.flaggedBy?.username || f.flaggedByUsername ? ' by @' + esc(f.flaggedBy?.username || f.flaggedByUsername) : ''}</div>
+          <button class="btn btn-outline btn-sm" type="button" data-flag-resolve="${esc(f.id)}" style="margin-top:8px">Resolve flag</button></div>`).join('')}</div>` : ''}
+        ${liveFlags.length ? `<div class="card" style="margin-top:16px"><h3 style="margin-top:0">Live comment flags</h3>${liveFlags.map(f => `
+          <div class="log-item"><p><strong>Flagged comment</strong> in live thread: <a href="#/live">${esc(f.threadTitle || 'Live thread')}</a></p>
+          <p>“${esc(f.commentText || '')}”</p>
+          <p>Reason: ${esc(f.reason || 'No reason given')}</p>
+          <div class="meta">Flagged ${timeAgo(f.createdAt)}${f.flaggedByUsername ? ' by @' + esc(f.flaggedByUsername) : ''}</div>
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+            <button class="btn btn-outline btn-sm" type="button" data-live-flag-resolve="${esc(f.id)}">Resolve flag</button>
+            <button class="btn btn-danger btn-sm" type="button" data-live-flag-resolve-delete="${esc(f.id)}">Resolve &amp; delete comment</button>
+          </div></div>`).join('')}</div>` : ''}`;
     } catch (err) { panel.innerHTML = `<div class="empty"><strong>Could not load flags</strong><p>${esc(friendlyError(err))}</p></div>`; }
   }
 

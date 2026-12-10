@@ -47,8 +47,11 @@ async function refreshSource(src) {
     } finally { clearTimeout(t); }
     const feed = await parser.parseString(text);
     const now = new Date().toISOString();
-    const insert = db.prepare(`INSERT OR IGNORE INTO news_articles (url, source, title, published_at, fetched_at)
-      VALUES (?,?,?,?,?)`);
+    // Upsert: new rows get stored; existing rows get their feed text refreshed
+    // (fetched_at is left alone so the 30-day prune keeps working).
+    const upsert = db.prepare(`INSERT INTO news_articles (url, source, title, published_at, fetched_at, rss_content)
+      VALUES (?,?,?,?,?,?)
+      ON CONFLICT(url) DO UPDATE SET rss_content=excluded.rss_content`);
     let kept = 0;
     for (const item of (feed.items || []).slice(0, 20)) {
       const title = String(item.title || '').trim();
@@ -56,7 +59,10 @@ async function refreshSource(src) {
       if (!title || !url) continue;
       let publishedAt = null;
       if (item.pubDate) { const d = new Date(item.pubDate); if (!Number.isNaN(d.getTime())) publishedAt = d.toISOString(); }
-      insert.run(url, src.name, title, publishedAt, now);
+      // rss-parser's item.content is only a short slice — the full feed text
+      // lives in the raw content:encoded field.
+      const rssContent = String(item['content:encoded'] || item.content || item.contentSnippet || '').slice(0, 200000);
+      upsert.run(url, src.name, title, publishedAt, now, rssContent);
       kept++;
     }
     return kept;

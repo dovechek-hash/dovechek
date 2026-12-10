@@ -188,7 +188,10 @@ export async function renderHome(el) {
       const data = await api('/api/news?' + q.toString(), { auth: false });
       const articles = data.articles || [];
       newsBox.innerHTML = articles.length
-        ? articles.map(a => `<div class="news-item"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(a.title)}</a><div class="news-source">${esc(a.source || '')}${a.publishedAt ? ' · ' + new Date(a.publishedAt).toLocaleDateString() : ''}</div></div>`).join('')
+        ? articles.map(a => {
+            const readHref = '#/news/read?url=' + encodeURIComponent(a.url);
+            return `<div class="news-item"><a href="${readHref}">${esc(a.title)}</a><div class="news-source">${esc(a.source || '')}${a.publishedAt ? ' · ' + new Date(a.publishedAt).toLocaleDateString() : ''} · <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Open original ↗</a></div></div>`;
+          }).join('')
         : `<p class="muted" style="margin:0">No safety news available right now. Please check back later.</p>`;
       renderNewsChips(data.sources);
     } catch {

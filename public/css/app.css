@@ -262,3 +262,14 @@ table.admin-table{width:100%;border-collapse:collapse;font-size:.92rem}
 .pw-toggle:hover{color:var(--navy)}
 .pw-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:6px}
 .pw-toggle svg{display:block}
+
+/* In-app news reader */
+.reader-title{font-size:1.5rem;line-height:1.3;margin:8px 0 4px}
+.reader-actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+.reader-body{font-size:1rem;line-height:1.65}
+.reader-body p{margin:0 0 14px}
+.reader-body h2,.reader-body h3{margin:20px 0 8px;line-height:1.35}
+.reader-body img{max-width:100%;height:auto;border-radius:10px;margin:8px 0}
+.reader-body figure{margin:0 0 14px}
+.reader-body figcaption{font-size:.82rem;color:var(--faint)}
+.reader-body blockquote{border-left:3px solid var(--line-2);margin:0 0 14px;padding:4px 0 4px 14px;color:var(--faint)}

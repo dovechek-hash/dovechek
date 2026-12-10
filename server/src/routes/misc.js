@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { db, usernameFor } = require('../db');
 const { requireAuth, requireNotRestricted } = require('../auth');
 const { fetchNews } = require('../news');
+const { readArticle } = require('../reader');
 const { getOutbox } = require('../email');
 const router = express.Router();
 
@@ -113,6 +114,20 @@ router.delete('/live/:threadId/comments/:commentId', requireAuth, (req, res) => 
 router.get('/news', async (req, res) => {
   const result = await fetchNews(req.query.country || '', req.query.source || '');
   res.json(result);
+});
+
+// In-app reader: full article body inside DOVECHEK. ?url= must be a story
+// from one of the 7 publishers. On failure (blocked, paywall, timeout)
+// returns ok:false with the article meta — the client then shows the
+// original link instead. Never invents text.
+router.get('/news/read', async (req, res) => {
+  try {
+    const result = await readArticle(req.query.url || '');
+    res.json(result);
+  } catch (e) {
+    console.error('[news] read failed:', e.message);
+    res.status(500).json({ ok: false, reason: 'server_error', article: { url: String(req.query.url || ''), source: '', title: '', publishedAt: null } });
+  }
 });
 
 // Dev outbox — ONLY when DEV_MODE=1

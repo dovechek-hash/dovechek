@@ -142,7 +142,24 @@ API-CONTRACT.md    # this file
   filters to one publisher. Each source is fetched independently: if one feed
   fails (e.g. a 403), it contributes nothing new but the other sources still
   show. If a fetch fails, return stored articles (or `{articles:[]}` when
-  none are stored) — never invent articles.
+  none are stored) — never invent articles. The feed also stores each item's
+  full feed text (`news_articles.rss_content`, from `content:encoded`) so the
+  reader can fall back to it.
+
+- `GET /api/news/read?url=<encoded story URL>` → in-app reader. No auth.
+  `{ok:true, cached, fromRss, article:{url, source, title, publishedAt},
+  body:{title, byline, contentHtml, imageUrl, excerpt}}` on success.
+  The server fetches the story page (10s timeout, 2MB cap) from one of the
+  7 publisher hosts only (allowlist — other hosts are refused with
+  `ok:false, reason:'source_not_allowed'`), extracts the readable body with
+  Mozilla Readability, sanitizes it (allowlist: text, headings, lists,
+  quotes, images, links — no scripts, iframes, forms or event handlers) and
+  caches it in SQLite (`news_article_bodies`). If the page fetch fails
+  (e.g. a publisher returning 403) it falls back to the stored RSS full text
+  (`fromRss:true`). When neither works it returns `ok:false` with the article
+  meta (`reason: 'fetch_failed' | 'parse_failed' | 'no_readable_body' |
+  'body_too_short' | 'invalid_url' | 'source_not_allowed'`) and the client
+  shows the original link instead. Never invents text.
 
 ## Countries
 

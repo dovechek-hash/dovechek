@@ -100,7 +100,11 @@ CREATE TABLE IF NOT EXISTS live_comment_flags (
 );
 CREATE TABLE IF NOT EXISTS news_articles (
   url TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL,
-  published_at TEXT, fetched_at TEXT NOT NULL
+  published_at TEXT, fetched_at TEXT NOT NULL, rss_content TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS news_article_bodies (
+  url TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', byline TEXT NOT NULL DEFAULT '',
+  content_html TEXT NOT NULL, image_url TEXT NOT NULL DEFAULT '', fetched_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS report_comments (
   id TEXT PRIMARY KEY, report_id TEXT NOT NULL REFERENCES reports(id),
@@ -121,6 +125,14 @@ CREATE INDEX IF NOT EXISTS idx_news_source ON news_articles(source, fetched_at D
 CREATE INDEX IF NOT EXISTS idx_live_flags_status ON live_comment_flags(status, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_live_flags_unique ON live_comment_flags(comment_id, user_id);
 `);
+
+// News reader migration: news_articles.rss_content holds the feed's full
+// text (content:encoded) so stories from publishers that block page fetches
+// can still be read in-app. Runs on every start; no-op once the column exists.
+const _newsCols = db.prepare('PRAGMA table_info(news_articles)').all().map(c => c.name);
+if (!_newsCols.includes('rss_content')) {
+  db.exec("ALTER TABLE news_articles ADD COLUMN rss_content TEXT NOT NULL DEFAULT ''");
+}
 
 // Username migration: users.username is the public handle; users.name stays the
 // private real name. Runs on every start; no-op once the column exists.

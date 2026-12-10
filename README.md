@@ -1,112 +1,52 @@
-# DOVECHEK — Public Website
+# DOVECHEK — Child Safety Standards page (Google Play requirement)
 
-**Check Before You Go.** DOVECHEK is a global community safety intelligence
-platform: real people report safety conditions in their area — crime,
-flooding, road hazards, scams and more — moderators verify them, and anyone
-can check a place before travelling there.
+## Why this exists
 
-This repository is the standalone public website: a Node.js backend
-(Express + SQLite + WebSocket) that serves a vanilla HTML/CSS/JS single-page
-app. No build step, no framework, no demo data.
+Google Play Console → Publishing overview → **Child safety standards**: because
+DOVECHEK is in the Social category, Google requires a publicly published page
+with the app's standards against child sexual abuse and exploitation (CSAE),
+plus a designated contact. The page must be a live web page, not a PDF.
 
-## Fresh start
+## Files in this package (upload to the SAME folders in GitHub repo dovechek-hash/dovechek)
 
-This site launches **empty**. There are no demo reports, no seed accounts,
-no sample messages and no fake testimonials anywhere in the code or the
-database. The first account created becomes the **admin**. Honest empty
-states are shown throughout ("No reports here yet — be the first to report").
-
-## Quick start
-
-Requirements: **Node.js 24+** (the backend uses `node:sqlite`).
-
-```bash
-cd server
-npm install
-DEV_MODE=1 node server.js
-```
-
-Then open <http://localhost:3000>. The default port is **3000**
-(override with `PORT`).
-
-- `DEV_MODE=1` is for local development only: email confirmation codes are
-  logged to the server console and exposed at `GET /api/dev/outbox`.
-  **Never run production with `DEV_MODE=1`** — see [DEPLOY.md](DEPLOY.md).
-- The SQLite database is created on first run at `server/data/dovechek.db`
-  (override the directory with `DATA_DIR`).
-
-## What is here
-
-| Area | Detail |
+| File | Goes to |
 |---|---|
-| `server/` | Express backend: `server.js` + `src/` (routes, auth, WebSocket, email, news) |
-| `public/` | Frontend SPA: `index.html`, `css/`, `js/`, `vendor/leaflet/`, `legal/` |
-| `API-CONTRACT.md` | The full API contract this build implements |
-| `DEPLOY.md` | Hosting, environment variables, domain, email, TURN, pre-launch checklist |
+| `public/legal/child-safety.html` | `public/legal/child-safety.html` (NEW) |
+| `public/legal/privacy.html` | `public/legal/privacy.html` (footer link added only) |
+| `public/legal/terms.html` | `public/legal/terms.html` (footer link added only) |
 
-## Core flows
+No package.json change, no server change. Render redeploys automatically
+after the upload.
 
-- **Accounts** — Sign up with name, email and password; a 6-digit code is
-  emailed for confirmation (30-minute expiry). Sign in, forgot/reset
-  password via emailed code. Sessions are random tokens (30-day expiry).
-  The first registered user becomes `admin`; admins can grant `moderator`
-  roles and restrict abusive accounts.
-- **Reports** — Signed-in users post a report (title, category, severity,
-  country/city, location, description, up to 4 photos as data URLs).
-  New reports start as `pending`; moderators/admins verify or reject them,
-  and the author gets an alert. Reports can be flagged for moderator review.
-- **Safety Map** — Leaflet map with markers from real API data (OpenStreetMap
-  tiles), list-view toggle, country browser (Canada, Nigeria, UK, US),
-  nearby reports and a route-safety checker (reports along a from/to route).
-- **Alerts** — Verification outcomes on your own reports, moderator notices,
-  and new verified reports in your country/city.
-- **Messages** — 1:1 conversations between users, realtime over WebSocket
-  with a REST polling fallback.
-- **Calls** — Peer-to-peer audio/video calls (WebRTC) with in-app ringing,
-  accept/decline/end, SDP/ICE signalling over REST + WebSocket broadcast,
-  and a polling fallback. ICE candidates arriving before the remote
-  description is set are queued. STUN is Google's public server; TURN is
-  the free Open Relay Project service — production should use a dedicated
-  TURN provider (see [DEPLOY.md](DEPLOY.md)).
-- **Live incidents** — Real-time *text* threads with comments for incidents
-  happening right now.
-- **News** — Safety-related headlines fetched server-side from Google News
-  RSS (no key needed), cached 15 minutes. If the fetch fails the feed is
-  empty — articles are never invented.
-- **Nearby services** — Real, verifiable official emergency numbers only
-  (e.g. 911, 112, 999). Hospital/police addresses are never invented;
-  numbers only when an address cannot be verified.
-- **Admin / moderation** — User list with roles and restriction state,
-  flag queue with resolve, and a moderation action log where every action
-  is recorded with a reason.
-- **Legal** — Privacy Policy and Terms of Service as real pages
-  (`#/privacy`, `#/terms`; full text also in `public/legal/`).
+## Verify live (after Render shows Live)
 
-## Realtime
+1. Open https://www.dovechek.com/legal/child-safety.html — the page must load.
+2. Check the footer of the Privacy Policy and Terms pages shows the
+   "Child Safety Standards" link.
 
-WebSocket at `/ws` (Bearer token via `?token=` or `Authorization` header).
-The server broadcasts `message`, `call_incoming`, `call_update`,
-`call_signal`, `live_created`, `live_comment`, `report_created` and
-`report_verified`. Every realtime feature also has a REST polling fallback,
-so the app keeps working if the socket drops.
+## Then finish in Play Console (Child safety standards page)
 
-## Out of scope (by design)
+1. **Safety standards URL** — paste:
+   `https://www.dovechek.com/legal/child-safety.html`
+2. **Contact** — choose "Use another email address" and enter:
+   `dovecallis@gmail.com`
+   (the DOVECHEK admin inbox — the one that is actually monitored. The
+   account default calliseze70@gmail.com also works, but dovecallis is the
+   inbox named on the page, so use the same one in both places.)
+3. **Terms** — tick BOTH boxes:
+   - DOVECHEK allows users to report child safety concerns in-app.
+   - My app complies with all relevant child safety laws, and reports to
+     regional and national authorities.
+4. Save.
 
-- **Live video streaming.** Live incidents are real-time text threads.
-  Real live video needs a media server and is not part of this build —
-  the UI says so plainly and nothing fakes it.
-- **Push notifications and app-store packaging.** The site is a mobile-first
-  web app; it can be added to a phone home screen from the browser.
-- **TURN for production.** The bundled TURN is the free Open Relay Project
-  service, a fallback for development. Production calls should use a
-  dedicated TURN provider (see [DEPLOY.md](DEPLOY.md)).
+## What the page says (honest summary)
 
-## Data & privacy
-
-- All data lives in one SQLite file (`server/data/dovechek.db`). Back it up
-  (see [DEPLOY.md](DEPLOY.md)).
-- Passwords are hashed with `crypto.scrypt`; session tokens are stored
-  hashed. Email codes are never returned in API responses (except the
-  dev-only outbox when `DEV_MODE=1`).
-- Reports, photos and messages are user-submitted content. Moderation
-  actions are logged with actor, action, target and reason.
+- Zero tolerance for CSAE/CSAM; immediate removal + account termination.
+- Minimum age 16 (already in Terms §2 and Privacy §8).
+- Photos of children already prohibited in the Terms.
+- Report in-app via the flag button, or by email to dovecallis@gmail.com.
+- Confirmed CSAM is removed, the account terminated, evidence preserved,
+  and reported to law enforcement / NCMEC CyberTipline / Canadian Centre
+  for Child Protection / the relevant national authority.
+- Prevention: reports start PENDING until a moderator verifies them;
+  moderators can remove content and restrict accounts; every action logged.

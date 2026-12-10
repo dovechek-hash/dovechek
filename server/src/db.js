@@ -100,7 +100,8 @@ CREATE TABLE IF NOT EXISTS live_comment_flags (
 );
 CREATE TABLE IF NOT EXISTS news_articles (
   url TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL,
-  published_at TEXT, fetched_at TEXT NOT NULL, rss_content TEXT NOT NULL DEFAULT ''
+  published_at TEXT, fetched_at TEXT NOT NULL, rss_content TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS news_article_bodies (
   url TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', byline TEXT NOT NULL DEFAULT '',
@@ -132,6 +133,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_live_flags_unique ON live_comment_flags(co
 const _newsCols = db.prepare('PRAGMA table_info(news_articles)').all().map(c => c.name);
 if (!_newsCols.includes('rss_content')) {
   db.exec("ALTER TABLE news_articles ADD COLUMN rss_content TEXT NOT NULL DEFAULT ''");
+}
+// Feed photo migration: news_articles.image_url holds the story photo for
+// the Facebook-style feed cards (and as a reader-hero fallback). Same
+// run-on-start pattern; no-op once the column exists.
+if (!_newsCols.includes('image_url')) {
+  db.exec("ALTER TABLE news_articles ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
 }
 
 // Username migration: users.username is the public handle; users.name stays the

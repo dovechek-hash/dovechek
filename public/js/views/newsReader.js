@@ -30,10 +30,12 @@ export async function renderNewsReader(el) {
     if (data.ok && data.body) {
       const b = data.body;
       const originNote = data.fromRss ? `Full text from ${esc(source || 'the publisher')}’s news feed. ` : '';
+      const hero = b.imageUrl ? `<img class="reader-hero" src="${esc(b.imageUrl)}" alt="">` : '';
       box.innerHTML = `
         <div class="news-source">${meta}</div>
         <h1 class="reader-title">${esc(b.title || a.title || 'News story')}</h1>
         ${b.byline ? `<p class="muted">${esc(b.byline)}</p>` : ''}
+        ${hero}
         <div class="reader-actions">${orig}<a class="btn btn-ghost" href="#/home">Back to news</a></div>
         <div class="reader-body">${b.contentHtml}</div>
         <p class="muted" style="margin-top:18px">${originNote}Story from ${esc(source || 'the publisher')} — read here in DOVECHEK, or at the original site: <a href="${esc(a.url || url)}" target="_blank" rel="noopener noreferrer">open original ↗</a></p>`;

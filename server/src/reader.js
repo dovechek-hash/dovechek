@@ -28,9 +28,9 @@ function hostAllowed(url) {
 }
 
 function metaFor(url) {
-  const row = db.prepare('SELECT url, source, title, published_at FROM news_articles WHERE url=?').get(url);
-  if (row) return { url: row.url, source: row.source, title: row.title, publishedAt: row.published_at || null };
-  return { url, source: '', title: '', publishedAt: null };
+  const row = db.prepare('SELECT url, source, title, published_at, image_url FROM news_articles WHERE url=?').get(url);
+  if (row) return { url: row.url, source: row.source, title: row.title, publishedAt: row.published_at || null, imageUrl: row.image_url || '' };
+  return { url, source: '', title: '', publishedAt: null, imageUrl: '' };
 }
 
 // Allowlist sanitizer for Readability HTML: keep readable text structure,
@@ -72,6 +72,62 @@ function sanitizeHtml(html) {
   return doc.body.innerHTML.trim();
 }
 
+// Lead photo: the story's og:image (twitter:image as fallback), resolved
+// against the page URL. Readability drops the header photo from the body,
+// so without this the reader shows no main image.
+function extractLeadImage(html, pageUrl) {
+  try {
+    const dom = new JSDOM(html, { url: pageUrl });
+    const doc = dom.window.document;
+    const meta = doc.querySelector('meta[property="og:image"]') || doc.querySelector('meta[name="twitter:image"]');
+    const raw = meta ? (meta.getAttribute('content') || '').trim() : '';
+    if (!raw) return '';
+    const abs = new URL(raw, pageUrl).toString();
+    return /^https:\/\//i.test(abs) ? abs : '';
+  } catch { return ''; }
+}
+
+function normImgUrl(u) {
+  try { const p = new URL(u); return p.origin + p.pathname; } catch { return ''; }
+}
+
+// Drop the first body image that is the same photo as the hero (same
+// origin+path, ignoring sizing query params) so the story photo is not
+// shown twice — once as the hero and once in the body.
+function dropMatchingImage(html, heroUrl) {
+  const want = normImgUrl(heroUrl);
+  if (!want) return html;
+  const dom = new JSDOM(`<body>${html}</body>`);
+  const doc = dom.window.document;
+  for (const img of doc.querySelectorAll('img')) {
+    if (normImgUrl(img.getAttribute('src') || '') === want) { img.remove(); break; }
+  }
+  return doc.body.innerHTML.trim();
+}
+
+// First image in already-sanitized body HTML (used for the RSS path, where
+// there is no page to read og:image from).
+function firstImageSrc(html) {
+  const m = html.match(/<img[^>]*\ssrc="([^"]+)"/i);
+  return m ? m[1] : '';
+}
+
+// Background hero backfill for stories cached before lead images existed:
+// fetch the page once, store its og:image (and drop the duplicate from the
+// stored body). Fire-and-forget — the current read is served immediately
+// and the next read shows the hero.
+async function backfillImage(url) {
+  try {
+    const html = await fetchHtml(url);
+    const hero = extractLeadImage(html, url);
+    if (!hero) return;
+    const row = db.prepare('SELECT content_html FROM news_article_bodies WHERE url=?').get(url);
+    if (!row) return;
+    const clean = dropMatchingImage(row.content_html, hero);
+    db.prepare('UPDATE news_article_bodies SET image_url=?, content_html=? WHERE url=?').run(hero, clean, url);
+  } catch { /* keep the cached body as-is */ }
+}
+
 async function fetchHtml(url) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
@@ -91,14 +147,19 @@ async function rssFallback(url, article) {
   const row = db.prepare('SELECT rss_content FROM news_articles WHERE url=?').get(url);
   const raw = row ? String(row.rss_content || '') : '';
   if (!raw) return null;
-  const clean = sanitizeHtml(raw);
-  const textLen = clean.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
+  const clean0 = sanitizeHtml(raw);
+  const textLen = clean0.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
   if (textLen < MIN_BODY_CHARS) return null;
+  // The feed text usually opens with the story photo — use it as the hero
+  // and drop it from the body so it is not shown twice. If the feed text
+  // has no photo, fall back to the photo stored with the feed item.
+  const imageUrl = firstImageSrc(clean0) || article.imageUrl || '';
+  const clean = dropMatchingImage(clean0, imageUrl);
   const now = new Date().toISOString();
   db.prepare(`INSERT OR REPLACE INTO news_article_bodies (url, title, byline, content_html, image_url, fetched_at)
-    VALUES (?,?,?,?,?,?)`).run(url, article.title || '', '', clean, '', now);
+    VALUES (?,?,?,?,?,?)`).run(url, article.title || '', '', clean, imageUrl, now);
   return { ok: true, cached: false, fromRss: true, article,
-    body: { title: article.title || '', byline: '', contentHtml: clean, imageUrl: '', excerpt: '' } };
+    body: { title: article.title || '', byline: '', contentHtml: clean, imageUrl, excerpt: '' } };
 }
 
 async function readArticle(rawUrl) {
@@ -109,8 +170,15 @@ async function readArticle(rawUrl) {
 
   const cached = db.prepare('SELECT title, byline, content_html, image_url, fetched_at FROM news_article_bodies WHERE url=?').get(url);
   if (cached && cached.content_html) {
+    let imageUrl = cached.image_url || '';
+    if (!imageUrl && article.imageUrl) {
+      // Feed photo stored since this story was cached — use it as the hero
+      // and remember it on the cached body.
+      imageUrl = article.imageUrl;
+      try { db.prepare('UPDATE news_article_bodies SET image_url=? WHERE url=?').run(imageUrl, url); } catch {}
+    } else if (!imageUrl) backfillImage(url).catch(() => {}); // next read shows the hero
     return { ok: true, cached: true, article,
-      body: { title: cached.title || article.title, byline: cached.byline || '', contentHtml: cached.content_html, imageUrl: cached.image_url || '', excerpt: '' } };
+      body: { title: cached.title || article.title, byline: cached.byline || '', contentHtml: cached.content_html, imageUrl, excerpt: '' } };
   }
 
   let html;
@@ -129,15 +197,16 @@ async function readArticle(rawUrl) {
   if (!parsed || !parsed.content) {
     return (await rssFallback(url, article)) || { ok: false, reason: 'no_readable_body', article };
   }
-  const clean = sanitizeHtml(parsed.content);
-  const textLen = clean.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
+  const clean0 = sanitizeHtml(parsed.content);
+  const textLen = clean0.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().length;
   if (textLen < MIN_BODY_CHARS) {
     return (await rssFallback(url, article)) || { ok: false, reason: 'body_too_short', article };
   }
 
   const title = (parsed.title || article.title || '').trim();
   const byline = (parsed.byline || '').trim();
-  const imageUrl = '';
+  const imageUrl = extractLeadImage(html, url) || article.imageUrl || '';
+  const clean = dropMatchingImage(clean0, imageUrl);
   const now = new Date().toISOString();
   db.prepare(`INSERT OR REPLACE INTO news_article_bodies (url, title, byline, content_html, image_url, fetched_at)
     VALUES (?,?,?,?,?,?)`).run(url, title, byline, clean, imageUrl, now);

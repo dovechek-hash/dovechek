@@ -134,11 +134,16 @@ API-CONTRACT.md    # this file
 ## News feeds
 
 - `GET /api/news?country=&source=` →
-  `{articles:[{title, url, source, publishedAt}], sources:[{name, country}]}`.
+  `{articles:[{title, url, source, publishedAt, imageUrl}], sources:[{name, country}]}`.
   Server fetches RSS (no key needed) from 7 named publishers — CBC, Global
   News, BBC, Premium Times, Vanguard, Channels TV, NPR — refreshed every
   30 minutes and stored in SQLite (`news_articles`), so the feed survives
-  restarts. `?country=` filters to that country's publishers; `?source=`
+  restarts. **Feed photo:** each article carries `imageUrl` for the
+  Facebook-style feed cards — from the feed itself (enclosure,
+  media:content/thumbnail, or the first image in the feed text); CBC and
+  NPR feeds carry no photo, so theirs is filled in from the article page's
+  `og:image` in the background (head-only fetch, 5s, max 10 per source).
+  A story whose photo cannot be found shows as a text-only card. `?country=` filters to that country's publishers; `?source=`
   filters to one publisher. Each source is fetched independently: if one feed
   fails (e.g. a 403), it contributes nothing new but the other sources still
   show. If a fetch fails, return stored articles (or `{articles:[]}` when
@@ -154,9 +159,15 @@ API-CONTRACT.md    # this file
   `ok:false, reason:'source_not_allowed'`), extracts the readable body with
   Mozilla Readability, sanitizes it (allowlist: text, headings, lists,
   quotes, images, links — no scripts, iframes, forms or event handlers) and
-  caches it in SQLite (`news_article_bodies`). If the page fetch fails
-  (e.g. a publisher returning 403) it falls back to the stored RSS full text
-  (`fromRss:true`). When neither works it returns `ok:false` with the article
+  caches it in SQLite (`news_article_bodies`). **Lead photo:** the reader
+  also shows the story's main photo at the top (`body.imageUrl`): for a
+  page read it is the story's `og:image` (Twitter image as fallback); for
+  the RSS fallback it is the first image in the feed text. If no photo is
+  found either way, it falls back to the photo stored with the feed item
+  (`news_articles.image_url`). The same photo is removed from the body so
+  it is not shown twice. Stories cached before lead photos existed get
+  theirs filled in on the next read (background backfill — the current read
+  is served immediately). When neither works it returns `ok:false` with the article
   meta (`reason: 'fetch_failed' | 'parse_failed' | 'no_readable_body' |
   'body_too_short' | 'invalid_url' | 'source_not_allowed'`) and the client
   shows the original link instead. Never invents text.

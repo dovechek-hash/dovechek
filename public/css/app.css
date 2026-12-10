@@ -273,3 +273,13 @@ table.admin-table{width:100%;border-collapse:collapse;font-size:.92rem}
 .reader-body figure{margin:0 0 14px}
 .reader-body figcaption{font-size:.82rem;color:var(--faint)}
 .reader-body blockquote{border-left:3px solid var(--line-2);margin:0 0 14px;padding:4px 0 4px 14px;color:var(--faint)}
+
+/* Reader hero image (story lead photo) */
+.reader-hero{width:100%;height:auto;border-radius:12px;margin:12px 0 4px;display:block}
+
+/* Facebook-style news cards: photo on top, headline + source below */
+.news-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden;margin-bottom:14px}
+.news-card-img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--line-2)}
+.news-card-body{padding:14px 16px}
+.news-card-title{color:var(--navy);font-weight:650;font-size:1.02rem;line-height:1.35}
+.news-card-title:hover{text-decoration:underline}

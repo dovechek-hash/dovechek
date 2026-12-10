@@ -7,7 +7,10 @@
 const Parser = require('rss-parser');
 const { db } = require('./db');
 
-const parser = new Parser({ headers: { 'User-Agent': 'DOVECHEK/1.0' } });
+// media:content / media:thumbnail are not parsed by default — ask for them,
+// they carry most publishers' story photos.
+const parser = new Parser({ headers: { 'User-Agent': 'DOVECHEK/1.0' },
+  customFields: { item: [['media:content', 'mediaContent'], ['media:thumbnail', 'mediaThumbnail']] } });
 
 const SOURCES = [
   { name: 'CBC', country: 'Canada', url: 'https://www.cbc.ca/webfeed/rss/rss-topstories' },
@@ -35,6 +38,78 @@ function sourcesFor(country) {
   return SOURCES.filter(s => s.country.toLowerCase() === c);
 }
 
+// Story photo for the Facebook-style feed cards: enclosure, media:content /
+// media:thumbnail, then the first image in the feed text. CBC and NPR feeds
+// carry no per-item image, so those are filled in from the article page's
+// og:image (see fillMissingImages) — a card without a photo stays text-only.
+function mediaUrl(v) {
+  if (!v) return '';
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v)) { for (const x of v) { const u = mediaUrl(x); if (u) return u; } return ''; }
+  if (typeof v === 'object') return String(v.$?.url || v.url || '');
+  return '';
+}
+function firstImgSrc(html) {
+  const m = String(html || '').match(/<img[^>]*\ssrc="([^"]+)"/i);
+  return m ? m[1] : '';
+}
+function pickImage(item) {
+  const cands = [
+    item.enclosure && String(item.enclosure.type || '').startsWith('image/') ? item.enclosure.url : '',
+    mediaUrl(item.mediaContent),
+    mediaUrl(item.mediaThumbnail),
+    item.image ? (typeof item.image === 'string' ? item.image : item.image.url || '') : '',
+    firstImgSrc(item['content:encoded'] || item.content || ''),
+  ];
+  for (const c of cands) { const u = String(c || '').trim(); if (/^https?:\/\//i.test(u)) return u; }
+  return '';
+}
+
+// og:image from a page's <head> only: stream the first bytes and stop as
+// soon as the meta tag is found (or 256KB), so a whole article page is never
+// downloaded just for its photo. 5s per page, at most 10 pages per source.
+function ogImageFromHead(html) {
+  const metas = String(html || '').match(/<meta[^>]+>/gi) || [];
+  for (const tag of metas) {
+    if (/property=["']og:image["']/i.test(tag) || /name=["']twitter:image["']/i.test(tag)) {
+      const m = tag.match(/content=["']([^"']+)["']/i);
+      if (m && /^https?:\/\//i.test(m[1].trim())) return m[1].trim();
+    }
+  }
+  return '';
+}
+async function fetchOgImage(url) {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 5000);
+    let head = '';
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'DOVECHEK/1.0', Accept: 'text/html' } });
+      if (!res.ok || !res.body) return '';
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let bytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.length;
+        head += dec.decode(value, { stream: true });
+        const img = ogImageFromHead(head);
+        if (img) { try { await reader.cancel(); } catch {} return img; }
+        if (bytes > 256 * 1024) { try { await reader.cancel(); } catch {} break; }
+      }
+      return ogImageFromHead(head);
+    } finally { clearTimeout(t); }
+  } catch { return ''; }
+}
+async function fillMissingImages(missing) {
+  const setImg = db.prepare(`UPDATE news_articles SET image_url=? WHERE url=? AND (image_url IS NULL OR image_url='')`);
+  for (const url of missing.slice(0, 10)) {
+    const img = await fetchOgImage(url);
+    if (img) { try { setImg.run(img, url); } catch {} }
+  }
+}
+
 async function refreshSource(src) {
   try {
     const ctrl = new AbortController();
@@ -48,11 +123,14 @@ async function refreshSource(src) {
     const feed = await parser.parseString(text);
     const now = new Date().toISOString();
     // Upsert: new rows get stored; existing rows get their feed text refreshed
-    // (fetched_at is left alone so the 30-day prune keeps working).
-    const upsert = db.prepare(`INSERT INTO news_articles (url, source, title, published_at, fetched_at, rss_content)
-      VALUES (?,?,?,?,?,?)
-      ON CONFLICT(url) DO UPDATE SET rss_content=excluded.rss_content`);
+    // (fetched_at is left alone so the 30-day prune keeps working). A stored
+    // photo is kept when the fresh item has none.
+    const upsert = db.prepare(`INSERT INTO news_articles (url, source, title, published_at, fetched_at, rss_content, image_url)
+      VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(url) DO UPDATE SET rss_content=excluded.rss_content,
+        image_url=CASE WHEN excluded.image_url <> '' THEN excluded.image_url ELSE news_articles.image_url END`);
     let kept = 0;
+    const missingImages = [];
     for (const item of (feed.items || []).slice(0, 20)) {
       const title = String(item.title || '').trim();
       const url = String(item.link || '').trim();
@@ -62,9 +140,14 @@ async function refreshSource(src) {
       // rss-parser's item.content is only a short slice — the full feed text
       // lives in the raw content:encoded field.
       const rssContent = String(item['content:encoded'] || item.content || item.contentSnippet || '').slice(0, 200000);
-      upsert.run(url, src.name, title, publishedAt, now, rssContent);
+      const imageUrl = pickImage(item);
+      upsert.run(url, src.name, title, publishedAt, now, rssContent, imageUrl);
+      if (!imageUrl) missingImages.push(url);
       kept++;
     }
+    // CBC / NPR feeds carry no photo — fill those from the article pages,
+    // in the background, so the refresh itself is not held up.
+    if (missingImages.length) fillMissingImages(missingImages).catch(() => {});
     return kept;
   } catch (e) {
     console.error(`[news] ${src.name} fetch failed:`, e.message);
@@ -110,11 +193,11 @@ async function fetchNews(country, sourceName) {
   let rows = [];
   if (names.length) {
     const ph = names.map(() => '?').join(',');
-    rows = db.prepare(`SELECT url, source, title, published_at FROM news_articles
+    rows = db.prepare(`SELECT url, source, title, published_at, image_url FROM news_articles
       WHERE source IN (${ph}) ORDER BY COALESCE(published_at, fetched_at) DESC LIMIT ?`).all(...names, LIMIT);
   }
   return {
-    articles: rows.map(r => ({ title: r.title, url: r.url, source: r.source, publishedAt: r.published_at || null })),
+    articles: rows.map(r => ({ title: r.title, url: r.url, source: r.source, publishedAt: r.published_at || null, imageUrl: r.image_url || '' })),
     sources: SOURCES.map(s => ({ name: s.name, country: s.country })),
   };
 }

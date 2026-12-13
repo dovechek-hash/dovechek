@@ -4,6 +4,39 @@ import { api, esc, timeAgo } from '../api.js';
 import { currentUser, isAuthed, isModPlus, isAdmin, friendlyError } from '../auth.js';
 import { toast } from '../app.js';
 
+// In-page replacement for window.prompt(): native prompts are auto-dismissed
+// by some browsers/automation, which silently cancelled moderation actions.
+// Resolves with the typed text on Confirm, or null on Cancel/Escape — the
+// same contract prompt() had, so handlers keep their existing checks.
+function askNote(message) {
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.className = 'note-dialog-overlay';
+    overlay.innerHTML = `
+      <div class="note-dialog" role="dialog" aria-modal="true">
+        <p class="note-dialog-msg"></p>
+        <input class="note-dialog-input" type="text" autocomplete="off">
+        <div class="note-dialog-actions">
+          <button class="btn btn-outline btn-sm" type="button" data-note-cancel>Cancel</button>
+          <button class="btn btn-primary btn-sm" type="button" data-note-confirm>Confirm</button>
+        </div>
+      </div>`;
+    overlay.querySelector('.note-dialog-msg').textContent = message;
+    const input = overlay.querySelector('.note-dialog-input');
+    input.setAttribute('aria-label', message);
+    document.body.appendChild(overlay);
+    input.focus();
+    const done = value => { overlay.remove(); resolve(value); };
+    overlay.querySelector('[data-note-confirm]').addEventListener('click', () => done(input.value));
+    overlay.querySelector('[data-note-cancel]').addEventListener('click', () => done(null));
+    overlay.addEventListener('click', e => { if (e.target === overlay) done(null); });
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') done(input.value);
+      if (e.key === 'Escape') done(null);
+    });
+  });
+}
+
 export async function renderAdmin(el) {
   const u = currentUser();
   if (!isAuthed() || !isModPlus(u)) {
@@ -63,7 +96,7 @@ export async function renderAdmin(el) {
   panel.addEventListener('click', async (e) => {
     const vBtn = e.target.closest('[data-verify]');
     if (vBtn) {
-      const note = prompt(vBtn.dataset.verify === 'verified' ? 'Verification note (optional):' : 'Reason for rejection (shown to the author):');
+      const note = await askNote(vBtn.dataset.verify === 'verified' ? 'Verification note (optional):' : 'Reason for rejection (shown to the author):');
       if (note === null) return;
       vBtn.disabled = true;
       try {
@@ -84,7 +117,7 @@ export async function renderAdmin(el) {
     }
     const flagBtn = e.target.closest('[data-flag-resolve]');
     if (flagBtn) {
-      const reason = prompt('Resolution note (recorded in the moderation log):');
+      const reason = await askNote('Resolution note (recorded in the moderation log):');
       if (reason === null) return;
       try {
         await api(`/api/admin/flags/${encodeURIComponent(flagBtn.dataset.flagResolve)}/resolve`, { method: 'POST', body: { reason: reason.trim() || 'Reviewed by moderator' } });
@@ -97,7 +130,7 @@ export async function renderAdmin(el) {
     if (liveFlagBtn) {
       const del = liveFlagBtn.hasAttribute('data-live-flag-resolve-delete');
       const id = liveFlagBtn.dataset.liveFlagResolve || liveFlagBtn.dataset.liveFlagResolveDelete;
-      const reason = prompt(del ? 'Resolution note (the comment will be deleted; recorded in the moderation log):' : 'Resolution note (recorded in the moderation log):');
+      const reason = await askNote(del ? 'Resolution note (the comment will be deleted; recorded in the moderation log):' : 'Resolution note (recorded in the moderation log):');
       if (reason === null) return;
       try {
         await api(`/api/admin/live-flags/${encodeURIComponent(id)}/resolve`, { method: 'POST', body: { reason: reason.trim() || 'Reviewed by moderator', deleteComment: del } });
@@ -108,7 +141,7 @@ export async function renderAdmin(el) {
     }
     const roleBtn = e.target.closest('[data-role]');
     if (roleBtn) {
-      const reason = prompt(`Change this user's role to "${roleBtn.dataset.role}"? A reason is recorded in the moderation log.`);
+      const reason = await askNote(`Change this user's role to "${roleBtn.dataset.role}"? A reason is recorded in the moderation log.`);
       if (reason === null) return;
       try {
         await api(`/api/admin/users/${encodeURIComponent(roleBtn.dataset.user)}/role`, { method: 'POST', body: { role: roleBtn.dataset.role, reason: reason.trim() } });
@@ -120,7 +153,7 @@ export async function renderAdmin(el) {
     const restrictBtn = e.target.closest('[data-restrict]');
     if (restrictBtn) {
       const restricted = restrictBtn.dataset.restrict === 'true';
-      const reason = prompt(restricted ? 'Reason for restricting this account (they will not be able to post reports or messages):' : 'Reason for lifting the restriction:');
+      const reason = await askNote(restricted ? 'Reason for restricting this account (they will not be able to post reports or messages):' : 'Reason for lifting the restriction:');
       if (reason === null || !reason.trim()) { toast('A reason is required.'); return; }
       try {
         await api(`/api/admin/users/${encodeURIComponent(restrictBtn.dataset.user)}/restrict`, { method: 'POST', body: { restricted, reason: reason.trim() } });

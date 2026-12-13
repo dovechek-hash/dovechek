@@ -214,7 +214,7 @@ export async function renderReportDetail(el, id) {
       <h1>${esc(r.title)}</h1>
       <div class="report-meta">${loc ? esc(loc) + ' · ' : ''}${fmtDate(r.createdAt)}</div>
       <div style="margin:10px 0"><span class="tag tag-cat">${esc(r.category)}</span>${severityTag(r.severity)}${statusTag(r.verification)}</div>
-      <p>${esc(r.description || '')}</p>
+      <p class="report-desc">${esc(r.description || '')}</p>
       ${r.location?.address ? `<p class="small muted">Location: ${esc(r.location.address)}${r.location.lat != null ? ` (${r.location.lat}, ${r.location.lng})` : ''}</p>` : ''}
       ${Array.isArray(r.photos) && r.photos.length ? `<div class="photo-grid">${r.photos.map((p, i) => `<div class="photo-thumb"><img src="${esc(p)}" alt="Report photo ${i + 1}"></div>`).join('')}</div>` : ''}
       ${Array.isArray(r.verificationHistory) && r.verificationHistory.length ? `<h3 style="margin-top:18px">Verification history</h3><ul>${r.verificationHistory.map(h => `<li class="small">${esc(h.status || h.action || '')} — ${esc(h.note || '')} <span class="muted">(${timeAgo(h.createdAt)})</span></li>`).join('')}</ul>` : ''}

@@ -54,11 +54,15 @@ export async function renderHome(el) {
     </section>
 
     <section class="section">
-      <h2>Safety news</h2>
-      <p class="muted">Recent safety-related news from CBC, Global News, BBC, Premium Times, Vanguard, Channels TV and NPR.</p>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
+        <h2 style="margin:0">Safety news</h2>
+        <a href="#/archive">Open the archive &rarr;</a>
+      </div>
+      <p class="muted">Recent safety-related news from CBC, Global News, BBC, Premium Times, Vanguard, Channels TV and NPR. Older stories stay in the archive — search them any time.</p>
       <div class="city-chips" id="news-source-chips" style="margin-top:12px"></div>
       <div class="city-chips" id="news-country-chips" style="margin-top:8px"></div>
       <div class="card" id="news-feed" style="margin-top:14px"><p class="muted">Loading news…</p></div>
+      <p style="text-align:center;margin-top:14px"><a class="btn btn-navy" href="#/archive">Search the full archive</a></p>
     </section>
 
     <p class="footer-note">DOVECHEK is a community safety platform. Reports are community-submitted and verified by moderators — always use your own judgement and call local emergency services in an emergency. <a href="#/privacy">Privacy Policy</a> · <a href="#/terms">Terms of Service</a></p>`;

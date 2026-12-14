@@ -22,7 +22,12 @@ const SOURCES = [
   { name: 'NPR', country: 'US', url: 'https://feeds.npr.org/1001/rss.xml' },
 ];
 const REFRESH_MS = 30 * 60 * 1000;
-const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // prune articles older than 30 days
+// Archive: articles are kept permanently (headline, photo, link) so the
+// Archive page can search all agency news ever received. Only the bulky
+// stored feed text is trimmed after 7 days to keep the database small —
+// the reader re-fetches the original page for older stories, and the
+// archive entry itself is never deleted.
+const RSS_TEXT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const LIMIT = 20;
 
 let lastRefreshAt = 0;
@@ -123,8 +128,8 @@ async function refreshSource(src) {
     const feed = await parser.parseString(text);
     const now = new Date().toISOString();
     // Upsert: new rows get stored; existing rows get their feed text refreshed
-    // (fetched_at is left alone so the 30-day prune keeps working). A stored
-    // photo is kept when the fresh item has none.
+    // (fetched_at is left alone so it records when the story first arrived).
+    // A stored photo is kept when the fresh item has none.
     const upsert = db.prepare(`INSERT INTO news_articles (url, source, title, published_at, fetched_at, rss_content, image_url)
       VALUES (?,?,?,?,?,?,?)
       ON CONFLICT(url) DO UPDATE SET rss_content=excluded.rss_content,
@@ -159,11 +164,15 @@ async function refreshNews() {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = (async () => {
     for (const src of SOURCES) await refreshSource(src);
-    // Prune stale rows so the table stays small.
+    // Archive retention: never delete articles. Trim only the stored feed
+    // text of stories older than 7 days (the reader re-fetches originals),
+    // and drop cached reader bodies older than 30 days (re-fetched on tap).
     try {
-      const cutoff = new Date(Date.now() - MAX_AGE_MS).toISOString();
-      db.prepare('DELETE FROM news_articles WHERE fetched_at < ?').run(cutoff);
-    } catch (e) { console.error('[news] prune failed:', e.message); }
+      const cutoff = new Date(Date.now() - RSS_TEXT_KEEP_MS).toISOString();
+      db.prepare("UPDATE news_articles SET rss_content='' WHERE fetched_at < ? AND rss_content <> ''").run(cutoff);
+      const bodyCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      db.prepare('DELETE FROM news_article_bodies WHERE fetched_at < ?').run(bodyCutoff);
+    } catch (e) { console.error('[news] archive trim failed:', e.message); }
     lastRefreshAt = Date.now();
   })();
   try { await refreshInFlight; } finally { refreshInFlight = null; }
@@ -202,4 +211,32 @@ async function fetchNews(country, sourceName) {
   };
 }
 
-module.exports = { fetchNews, refreshNews, startNewsRefresh, SOURCES };
+// Archive search over every stored agency article (public, read-only).
+// q matches the headline; source must be one of the 7 publishers.
+function archiveNews({ q = '', source = '', limit = 20, offset = 0 } = {}) {
+  const lim = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
+  const off = Math.max(parseInt(offset, 10) || 0, 0);
+  const where = [], params = [];
+  if (source) {
+    const src = sourceByName(source);
+    if (!src) return { articles: [], total: 0, sources: SOURCES.map(s => ({ name: s.name, country: s.country })) };
+    where.push('source=?'); params.push(src.name);
+  }
+  const query = String(q || '').trim().slice(0, 200);
+  if (query) {
+    // Escape LIKE wildcards so % and _ in a search are literal.
+    where.push("title LIKE ? ESCAPE '\\'");
+    params.push('%' + query.replace(/[\\%_]/g, c => '\\' + c) + '%');
+  }
+  const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
+  const total = db.prepare(`SELECT COUNT(*) c FROM news_articles ${w}`).get(...params).c;
+  const rows = db.prepare(`SELECT url, source, title, published_at, fetched_at, image_url FROM news_articles
+    ${w} ORDER BY COALESCE(published_at, fetched_at) DESC LIMIT ? OFFSET ?`).all(...params, lim, off);
+  return {
+    articles: rows.map(r => ({ title: r.title, url: r.url, source: r.source, publishedAt: r.published_at || r.fetched_at || null, imageUrl: r.image_url || '' })),
+    total,
+    sources: SOURCES.map(s => ({ name: s.name, country: s.country })),
+  };
+}
+
+module.exports = { fetchNews, archiveNews, refreshNews, startNewsRefresh, SOURCES };

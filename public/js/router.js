@@ -8,6 +8,7 @@ import { renderMessages, renderConversation } from './views/messages.js';
 import { renderCall } from './views/calls.js';
 import { renderLive } from './views/live.js';
 import { renderNewsReader } from './views/newsReader.js';
+import { renderArchive } from './views/archive.js';
 import { renderAuth } from './views/authView.js';
 import { renderLegal } from './views/legal.js';
 import { renderAdmin } from './views/admin.js';
@@ -25,6 +26,7 @@ const routes = [
   { re: /^#\/call\/([^/]+)$/, fn: (el, m) => renderCall(el, m[1]), tab: null },
   { re: /^#\/live\/?$/, fn: renderLive, tab: null },
   { re: /^#\/news\/read$/, fn: (el) => renderNewsReader(el), tab: 'home' },
+  { re: /^#\/archive\/?$/, fn: renderArchive, tab: 'home' },
   { re: /^#\/auth\/?$/, fn: renderAuth, tab: null },
   { re: /^#\/privacy\/?$/, fn: (el) => renderLegal(el, 'privacy'), tab: null },
   { re: /^#\/terms\/?$/, fn: (el) => renderLegal(el, 'terms'), tab: null },

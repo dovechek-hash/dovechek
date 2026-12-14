@@ -3,7 +3,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { db, usernameFor } = require('../db');
 const { requireAuth, requireNotRestricted } = require('../auth');
-const { fetchNews } = require('../news');
+const { fetchNews, archiveNews } = require('../news');
 const { readArticle } = require('../reader');
 const { getOutbox } = require('../email');
 const router = express.Router();
@@ -114,6 +114,13 @@ router.delete('/live/:threadId/comments/:commentId', requireAuth, (req, res) => 
 router.get('/news', async (req, res) => {
   const result = await fetchNews(req.query.country || '', req.query.source || '');
   res.json(result);
+});
+
+// Agency-news archive: every stored story, searchable. Public, read-only.
+// ?q= headline search, ?source= publisher, ?limit=&offset= paging.
+router.get('/news/archive', (req, res) => {
+  res.json(archiveNews({ q: req.query.q || '', source: req.query.source || '',
+    limit: req.query.limit, offset: req.query.offset }));
 });
 
 // In-app reader: full article body inside DOVECHEK. ?url= must be a story

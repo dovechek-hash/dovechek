@@ -213,7 +213,7 @@ export async function renderReportDetail(el, id) {
     <div class="card" style="margin-top:12px">
       <h1>${esc(r.title)}</h1>
       <div class="report-meta">${loc ? esc(loc) + ' · ' : ''}${fmtDate(r.createdAt)}</div>
-      <div style="margin:10px 0"><span class="tag tag-cat">${esc(r.category)}</span>${severityTag(r.severity)}${statusTag(r.verification)}</div>
+      <div style="margin:10px 0"><span class="tag tag-cat" id="report-category-tag">${esc(r.category)}</span>${severityTag(r.severity)}${statusTag(r.verification)}</div>
       <p class="report-desc">${esc(r.description || '')}</p>
       ${r.location?.address ? `<p class="small muted">Location: ${esc(r.location.address)}${r.location.lat != null ? ` (${r.location.lat}, ${r.location.lng})` : ''}</p>` : ''}
       ${Array.isArray(r.photos) && r.photos.length ? `<div class="photo-grid">${r.photos.map((p, i) => `<div class="photo-thumb"><img src="${esc(p)}" alt="Report photo ${i + 1}"></div>`).join('')}</div>` : ''}
@@ -222,6 +222,14 @@ export async function renderReportDetail(el, id) {
         ${isAuthed() ? `<button class="btn btn-outline btn-sm" type="button" id="flag-btn">Flag this report</button>
         <span class="small muted"> Flag it if the information looks wrong or harmful — moderators will review it.</span>` : '<p class="small muted"><a href="#/auth">Sign in</a> to flag this report.</p>'}
       </div>
+      ${isModPlus() ? `<div id="mod-category-box" style="margin-top:18px">
+        <label for="mod-category-select"><strong>Moderator: change category</strong></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+          <select id="mod-category-select">${CATEGORIES.map(c => `<option value="${c}"${c === r.category ? ' selected' : ''}>${c[0].toUpperCase() + c.slice(1)}</option>`).join('')}</select>
+          <button class="btn btn-outline btn-sm" type="button" id="mod-category-btn">Change category</button>
+          <span class="small muted" id="mod-category-status"></span>
+        </div>
+      </div>` : ''}
       <div id="msg-box" style="margin-top:12px"></div>
       <div id="confirm-box" style="margin-top:18px"></div>
       <section id="comments-section" style="margin-top:18px">
@@ -240,6 +248,29 @@ export async function renderReportDetail(el, id) {
         toast('Thanks — moderators will review this report.');
         flagBtn.disabled = true;
       } catch (err) { toast(friendlyError(err)); }
+    });
+  }
+  // Moderator/admin only: re-file this report under a different category.
+  const modCatBtn = el.querySelector('#mod-category-btn');
+  if (modCatBtn) {
+    modCatBtn.addEventListener('click', async () => {
+      const sel = el.querySelector('#mod-category-select');
+      const status = el.querySelector('#mod-category-status');
+      const category = sel.value;
+      if (category === r.category) { status.textContent = 'Already filed under ' + category + '.'; return; }
+      modCatBtn.disabled = true;
+      status.textContent = 'Changing…';
+      try {
+        const data = await api(`/api/reports/${encodeURIComponent(id)}/category`, { method: 'PATCH', body: { category } });
+        r.category = data.report?.category || category;
+        const tag = el.querySelector('#report-category-tag');
+        if (tag) tag.textContent = r.category;
+        status.textContent = 'Category changed to ' + r.category + '.';
+        toast('Category changed to ' + r.category + '.');
+      } catch (err) {
+        status.textContent = friendlyError(err);
+        toast(friendlyError(err));
+      } finally { modCatBtn.disabled = false; }
     });
   }
   // Message the author: the way to find and reach other members.

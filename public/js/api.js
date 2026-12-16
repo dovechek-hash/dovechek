@@ -10,7 +10,7 @@ export const COUNTRIES = {
   US: ['New York', 'Los Angeles', 'Chicago', 'Houston', 'Phoenix', 'Philadelphia', 'San Antonio', 'San Diego', 'Dallas', 'Austin'],
 };
 
-export const CATEGORIES = ['crime', 'accident', 'flooding', 'fire', 'scam', 'road', 'health', 'other'];
+export const CATEGORIES = ['crime', 'war', 'accident', 'flooding', 'fire', 'scam', 'road', 'health', 'other'];
 export const SEVERITIES = ['low', 'medium', 'high', 'critical'];
 
 // Real, verifiable official emergency numbers — used only as a fallback

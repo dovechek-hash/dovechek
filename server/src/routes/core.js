@@ -6,7 +6,7 @@ const { requireAuth, requireRole, requireNotRestricted, lookupUserByToken } = re
 const { emergencyFor, CITIES } = require('../services-data');
 const router = express.Router();
 
-const CATEGORIES = ['crime', 'accident', 'flooding', 'fire', 'scam', 'road', 'health', 'other'];
+const CATEGORIES = ['crime', 'war', 'accident', 'flooding', 'fire', 'scam', 'road', 'health', 'other'];
 const SEVERITIES = ['low', 'medium', 'high', 'critical'];
 const STATUSES = ['pending', 'verified', 'rejected'];
 

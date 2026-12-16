@@ -27,7 +27,7 @@ export async function renderMap(el) {
       </select>
       <select id="map-category" aria-label="Filter by category">
         <option value="">All categories</option>
-        ${['crime', 'accident', 'flooding', 'fire', 'scam', 'road', 'health', 'other'].map(c => `<option value="${c}">${c}</option>`).join('')}
+        ${['crime', 'war', 'accident', 'flooding', 'fire', 'scam', 'road', 'health', 'other'].map(c => `<option value="${c}">${c}</option>`).join('')}
       </select>
     </div>
     <div id="map-pane">

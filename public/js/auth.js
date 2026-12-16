@@ -8,7 +8,11 @@ export function isAdmin(u) { return (u || getUser() || {}).role === 'admin'; }
 
 export async function register(name, username, email, password) {
   const data = await api('/api/auth/register', { method: 'POST', auth: false, body: { name, username, email, password } });
-  return data; // {user, requiresConfirmation:true}
+  // While email confirmation is paused the server returns a token and the
+  // new user is signed in immediately; when confirmation is required there
+  // is no token and the caller shows the code screen.
+  if (data.token) { setToken(data.token); setUser(data.user); window.dispatchEvent(new Event('dovechek:auth')); }
+  return data; // {user, requiresConfirmation, token?}
 }
 export async function confirm(email, code) {
   const data = await api('/api/auth/confirm', { method: 'POST', auth: false, body: { email, code } });

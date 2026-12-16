@@ -141,10 +141,15 @@ export async function renderAuth(el) {
       if (username.toLowerCase() === name.toLowerCase()) { showError('Your username must be different from your real name.'); return; }
       if (password.length < 8) { showError('Password must be at least 8 characters.'); return; }
       try {
-        await register(name, username, email, password);
-        pendingEmail = email;
-        showOk('Account created. Check your email for the 6-digit confirmation code.');
-        setTab('confirm');
+        const data = await register(name, username, email, password);
+        if (data.requiresConfirmation) {
+          pendingEmail = email;
+          showOk('Account created. Check your email for the 6-digit confirmation code.');
+          setTab('confirm');
+        } else {
+          toast('Account created — welcome to DOVECHEK.');
+          navigate('#/home');
+        }
       } catch (err) { showError(usernameErrorMessage(err)); }
     });
   }

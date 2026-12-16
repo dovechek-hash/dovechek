@@ -68,7 +68,7 @@ export const TERMS_HTML = `
 <p>DOVECHEK is a community safety intelligence platform. Members share safety reports about crime, accidents, flooding, fire, scams, road hazards, health incidents and other local conditions, so others can "Check Before You Go". Reports are submitted by community members and reviewed by moderators. DOVECHEK is not an emergency service, a law-enforcement agency, or a substitute for official advice. In an emergency, always call your local emergency number first (for example 911 in Canada and the US, 999 or 112 in the UK, 112 in Nigeria).</p>
 
 <h2>2. Accounts</h2>
-<p>You must be at least 16 years old to create an account. You must provide a valid email address and confirm it with the code we send you. You are responsible for keeping your password confidential and for everything done under your account. Tell us promptly if you believe your account has been compromised. One person may not operate multiple accounts to evade moderation. The first account created on a fresh DOVECHEK site becomes the administrator; administrators may grant moderator roles.</p>
+<p>You must be at least 16 years old to create an account. You must provide a valid email address. We may ask you to confirm it with a code we send you. You are responsible for keeping your password confidential and for everything done under your account. Tell us promptly if you believe your account has been compromised. One person may not operate multiple accounts to evade moderation. The first account created on a fresh DOVECHEK site becomes the administrator; administrators may grant moderator roles.</p>
 
 <h2>3. Acceptable use — what you may not do</h2>
 <p>You agree not to:</p>

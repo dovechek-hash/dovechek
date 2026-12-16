@@ -6,6 +6,17 @@ const { hashPassword, verifyPassword, sha256, createSession, deleteSession, genC
 const { sendCode } = require('../email');
 const router = express.Router();
 
+// Email confirmation for NEW signups is PAUSED by default (Dec 16, 2026 —
+// testers were struggling to receive codes). While paused, registration
+// signs the user in immediately and no confirmation email is sent, and
+// existing unconfirmed accounts can sign in (auto-confirmed on sign-in).
+// To re-enable confirmation later, set REQUIRE_EMAIL_CONFIRMATION=1 in the
+// Render environment and redeploy/restart — no code change needed.
+// Password-reset codes are unaffected and always work.
+function requireEmailConfirmation() {
+  return /^(1|true|yes)$/i.test(String(process.env.REQUIRE_EMAIL_CONFIRMATION || '').trim());
+}
+
 function issueCode(email, purpose) {
   const code = genCode();
   const expires = new Date(Date.now() + 30 * 60 * 1000).toISOString();
@@ -35,12 +46,18 @@ router.post('/register', async (req, res) => {
   if (existing) return res.status(400).json({ error: 'email_in_use' });
   const isFirst = db.prepare('SELECT COUNT(*) c FROM users').get().c === 0;
   const id = crypto.randomUUID();
+  const confirmationRequired = requireEmailConfirmation();
   db.prepare(`INSERT INTO users (id,name,username,email,password_hash,role,confirmed,created_at)
-    VALUES (?,?,?,?,?,?,0,?)`).run(id, String(name).trim(), String(username).trim(), String(email).toLowerCase(), hashPassword(password), isFirst ? 'admin' : 'user', new Date().toISOString());
-  const code = issueCode(email, 'confirm');
-  await sendCode(email, code, 'confirm');
+    VALUES (?,?,?,?,?,?,?,?)`).run(id, String(name).trim(), String(username).trim(), String(email).toLowerCase(), hashPassword(password), isFirst ? 'admin' : 'user', confirmationRequired ? 0 : 1, new Date().toISOString());
   const user = db.prepare('SELECT * FROM users WHERE id=?').get(id);
-  res.status(201).json({ user: ownUser(user), requiresConfirmation: true });
+  if (confirmationRequired) {
+    const code = issueCode(email, 'confirm');
+    await sendCode(email, code, 'confirm');
+    return res.status(201).json({ user: ownUser(user), requiresConfirmation: true });
+  }
+  // Confirmation paused: no code, no email — sign the new user in now.
+  const token = createSession(id);
+  res.status(201).json({ token, user: ownUser(user), requiresConfirmation: false });
 });
 
 router.post('/confirm', async (req, res) => {
@@ -61,7 +78,13 @@ router.post('/login', (req, res) => {
   if (rateLimited(`${req.ip}:${String(email).toLowerCase()}:login`)) return res.status(429).json({ error: 'too_many_attempts' });
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(email).toLowerCase());
   if (!user || !verifyPassword(password, user.password_hash)) return res.status(401).json({ error: 'invalid_credentials' });
-  if (!user.confirmed) return res.status(403).json({ error: 'account_unconfirmed', requiresConfirmation: true });
+  if (!user.confirmed) {
+    if (requireEmailConfirmation()) return res.status(403).json({ error: 'account_unconfirmed', requiresConfirmation: true });
+    // Confirmation paused: let accounts stuck unconfirmed sign in, and mark
+    // them confirmed so re-enabling confirmation later doesn't lock them out.
+    db.prepare('UPDATE users SET confirmed=1 WHERE id=?').run(user.id);
+    user.confirmed = 1;
+  }
   const token = createSession(user.id);
   res.json({ token, user: ownUser(user) });
 });

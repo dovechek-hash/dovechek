@@ -170,6 +170,20 @@ router.post('/reports/:id/flag', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
+// Moderators/admins can correct a report's category (e.g. conflict stories
+// filed under "other" before the War category existed).
+router.patch('/reports/:id/category', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
+  const r = db.prepare('SELECT * FROM reports WHERE id=?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: 'not_found' });
+  const { category } = req.body || {};
+  if (!CATEGORIES.includes(category)) return res.status(400).json({ error: 'invalid_category' });
+  const now = new Date().toISOString();
+  db.prepare('UPDATE reports SET category=?, updated_at=? WHERE id=?').run(category, now, r.id);
+  logModeration(req.user.id, 'recategorize', 'report', r.id, `${r.category} -> ${category}`);
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_recategorized', reportId: r.id, category });
+  res.json({ report: rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(r.id)) });
+});
+
 router.post('/reports/:id/verify', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
   const r = db.prepare('SELECT * FROM reports WHERE id=?').get(req.params.id);
   if (!r) return res.status(404).json({ error: 'not_found' });

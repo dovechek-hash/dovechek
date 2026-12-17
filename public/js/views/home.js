@@ -22,6 +22,7 @@ export async function renderHome(el) {
       <h1>Check Before You Go</h1>
       <p>Real safety reports from real people in your area — crime, flooding, road hazards, scams and more — verified by the community, so you can plan your journey with confidence.</p>
       <a class="btn btn-primary" href="#/map">Open the Safety Map</a>
+      <a class="btn btn-ghost" href="/check">Safety Check a place</a>
       <a class="btn btn-ghost" href="#/report">Report something</a>
     </section>
 

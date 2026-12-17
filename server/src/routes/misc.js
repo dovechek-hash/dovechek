@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { db, usernameFor } = require('../db');
 const { requireAuth, requireNotRestricted } = require('../auth');
 const { fetchNews, archiveNews } = require('../news');
+const { CITIES } = require('../services-data');
 const { readArticle } = require('../reader');
 const { getOutbox } = require('../email');
 const router = express.Router();
@@ -142,6 +143,70 @@ router.get('/news/read', async (req, res) => {
     console.error('[news] read failed:', e.message);
     res.status(500).json({ ok: false, reason: 'server_error', article: { url: String(req.query.url || ''), source: '', title: '', publishedAt: null } });
   }
+});
+
+// Safety Check (public, no login): verified reports for a place, recent
+// DOVECHEK News updates for its country, and agency safety news. Verified
+// reports only — pending/rejected never appear. No safety score or label is
+// computed; the page shows evidence with dates and lets the reader judge.
+// Photos and precise location fields are stripped to keep the payload light.
+function safetyReportView(r) {
+  return { id: r.id, title: r.title, category: r.category, description: r.description || '',
+    country: r.country || '', city: r.city || '', severity: r.severity,
+    authorUsername: r.author_username || '', confirmCount: r.confirm_count || 0,
+    commentCount: r.comment_count || 0, createdAt: r.created_at };
+}
+const SAFETY_SELECT = `SELECT r.id, r.title, r.category, r.description, r.country, r.city,
+    r.severity, r.created_at, u.username AS author_username,
+    (SELECT COUNT(*) FROM report_confirms c WHERE c.report_id = r.id) AS confirm_count,
+    (SELECT COUNT(*) FROM report_comments m WHERE m.report_id = r.id) AS comment_count
+  FROM reports r LEFT JOIN users u ON u.id = r.author_id`;
+router.get('/safety-check', async (req, res) => {
+  const country = String(req.query.country || '').trim().slice(0, 80);
+  const city = String(req.query.city || '').trim().slice(0, 80);
+  // Covered places: the report form's countries/cities, plus any place that
+  // actually has verified reports (e.g. fallback cities on news updates).
+  const placesMap = new Map();
+  for (const [name, cities] of Object.entries(CITIES)) placesMap.set(name, new Set(cities));
+  for (const row of db.prepare(`SELECT DISTINCT country, city FROM reports
+      WHERE verification='verified' AND TRIM(country) <> ''`).all()) {
+    if (!placesMap.has(row.country)) placesMap.set(row.country, new Set());
+    if (row.city && String(row.city).trim()) placesMap.get(row.country).add(row.city);
+  }
+  const places = [...placesMap.entries()]
+    .map(([name, cities]) => ({ name, cities: [...cities].sort((a, b) => a.localeCompare(b)) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  // Latest verified reports for the place (city-exact when a city is chosen).
+  const where = [`r.verification='verified'`], params = [];
+  if (country) { where.push('LOWER(r.country)=LOWER(?)'); params.push(country); }
+  if (city) { where.push('LOWER(r.city)=LOWER(?)'); params.push(city); }
+  const reports = db.prepare(`${SAFETY_SELECT} WHERE ${where.join(' AND ')}
+    ORDER BY r.created_at DESC LIMIT 12`).all(...params).map(safetyReportView);
+  // Recent DOVECHEK News updates for the country, excluding any already
+  // shown above so the two sections never repeat the same story.
+  const shown = new Set(reports.map(r => r.id));
+  const updWhere = [`r.verification='verified'`, `LOWER(u.username)='dovecheknews'`], updParams = [];
+  if (country) { updWhere.push('LOWER(r.country)=LOWER(?)'); updParams.push(country); }
+  const newsUpdates = db.prepare(`${SAFETY_SELECT} WHERE ${updWhere.join(' AND ')}
+    ORDER BY r.created_at DESC LIMIT 24`).all(...updParams)
+    .map(safetyReportView).filter(r => !shown.has(r.id)).slice(0, 8);
+  // Agency safety news for the country (all publishers when none chosen).
+  let agencyNews = [];
+  try {
+    const news = await fetchNews(country, '');
+    agencyNews = (news.articles || []).slice(0, 10);
+  } catch { agencyNews = []; }
+  const stamps = [...reports, ...newsUpdates].map(r => r.createdAt)
+    .concat(agencyNews.map(a => a.publishedAt).filter(Boolean)).sort();
+  res.json({
+    place: { country, city },
+    places,
+    reports,
+    newsUpdates,
+    agencyNews,
+    lastUpdated: stamps.length ? stamps[stamps.length - 1] : null,
+    generatedAt: new Date().toISOString(),
+  });
 });
 
 // Dev outbox — ONLY when DEV_MODE=1

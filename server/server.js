@@ -22,6 +22,10 @@ app.use('/api', require('./src/routes/misc'));
 // Static frontend (../public). A placeholder is created if the frontend
 // agent has not built it yet, so the server still starts cleanly.
 const publicDir = path.join(__dirname, '..', 'public');
+// Safety Check: a real, shareable, indexable URL (not a hash route).
+app.get(['/check', '/check/'], (req, res) => {
+  res.sendFile(path.join(publicDir, 'check.html'));
+});
 app.use(express.static(publicDir));
 app.get(/.*/, (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();

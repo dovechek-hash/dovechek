@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Safety Check — DOVECHEK | Check Before You Go</title>
+<meta name="description" content="DOVECHEK Safety Check: pick a country and city to see the latest verified community reports, DOVECHEK News updates and agency safety news for that place. Check before you go.">
+<meta name="theme-color" content="#10233F">
+<link rel="canonical" href="https://www.dovechek.com/check">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DOVECHEK">
+<meta property="og:title" content="Safety Check — DOVECHEK | Check Before You Go">
+<meta property="og:description" content="See the latest verified reports, DOVECHEK News updates and agency safety news for a place before you travel.">
+<meta property="og:url" content="https://www.dovechek.com/check">
+<meta property="og:image" content="https://www.dovechek.com/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Safety Check — DOVECHEK | Check Before You Go">
+<meta name="twitter:description" content="See the latest verified reports, DOVECHEK News updates and agency safety news for a place before you travel.">
+<meta name="twitter:image" content="https://www.dovechek.com/og-image.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%2310233F'/%3E%3Cpath d='M14 36c8-2 12-8 14-14 1-3 4-5 7-4l9 3c2 1 2 3 0 4l-6 3c2 6-1 12-7 14-6 2-13 0-17-6z' fill='%23fff'/%3E%3Ccircle cx='36' cy='24' r='1.8' fill='%2310233F'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/css/app.css">
+<style>
+  .check-hero{background:linear-gradient(135deg,#10233F 0%,#16355f 60%,#0d3a3a 100%);color:#fff;border-radius:16px;padding:28px 22px;margin-bottom:18px}
+  .check-hero h1{color:#fff;margin-bottom:6px}
+  .check-hero p{color:#c7d3e4;max-width:620px;margin:0}
+  .check-hero .red{color:#ff8a8f;font-weight:700}
+  .check-picker{display:grid;gap:12px;grid-template-columns:1fr}
+  @media(min-width:640px){.check-picker{grid-template-columns:1fr 1fr auto;align-items:end}}
+  .check-note{border-left:4px solid #D93036;background:#fff;border-radius:10px;padding:14px 16px;margin:18px 0;box-shadow:var(--shadow)}
+  .check-meta{color:var(--muted);font-size:.9rem;margin:6px 0 0}
+  .check-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  .check-actions .btn{border:0}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/#/home" aria-label="DOVECHEK home">
+    <span class="brand-text"><span class="brand-name">DOVECHEK</span><span class="brand-slogan">Check Before You Go</span></span>
+  </a>
+  <div class="topbar-actions"><a class="btn btn-ghost btn-sm" href="/#/home">Open DOVECHEK</a></div>
+</header>
+
+<main class="app">
+  <section class="check-hero">
+    <h1 id="check-title">Safety Check</h1>
+    <p>Pick a country and city to see what DOVECHEK has verified there recently — community reports, <span class="red">DOVECHEK News</span> updates and agency safety news, with dates, so you can judge for yourself before you go.</p>
+    <p class="check-meta" id="check-updated" style="color:#9fb4cf"></p>
+    <div class="check-actions">
+      <button type="button" class="btn btn-primary" id="share-btn">Share this check</button>
+      <a class="btn btn-ghost" href="/#/report">Report something</a>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Choose a place">
+    <div class="check-picker">
+      <div class="field" style="margin:0">
+        <label for="country-select">Country</label>
+        <select id="country-select"><option value="">All covered places</option></select>
+      </div>
+      <div class="field" style="margin:0">
+        <label for="city-select">City (optional)</label>
+        <select id="city-select" disabled><option value="">Whole country</option></select>
+      </div>
+      <button type="button" class="btn btn-navy" id="check-btn">Check</button>
+    </div>
+    <p class="check-meta" id="coverage-note">Loading covered places…</p>
+  </section>
+
+  <div class="check-note" role="note">
+    <strong>How to read this page:</strong> DOVECHEK shows verified reports and news. No report here does not mean a place is safe. Always use your own judgement, and call local emergency services in an emergency.
+  </div>
+
+  <section class="section">
+    <h2 id="reports-heading">Latest verified reports</h2>
+    <div id="reports-list"><p class="muted">Loading reports…</p></div>
+  </section>
+
+  <section class="section">
+    <h2>Recent DOVECHEK News updates</h2>
+    <div id="updates-list"><p class="muted">Loading updates…</p></div>
+  </section>
+
+  <section class="section">
+    <h2>Agency safety news</h2>
+    <p class="muted">From CBC, Global News, BBC, Premium Times, Vanguard, Channels TV and NPR. Tap a story to read it inside DOVECHEK.</p>
+    <div id="news-list"><p class="muted">Loading news…</p></div>
+  </section>
+
+  <p class="footer-note">DOVECHEK is a community safety platform. Reports are community-submitted and verified by moderators before they appear here. <a href="/legal/about.html">About DOVECHEK</a> · <a href="/#/archive">Archive</a> · <a href="/legal/privacy.html">Privacy Policy</a> · <a href="/legal/terms.html">Terms of Service</a></p>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var countrySel = document.getElementById('country-select');
+  var citySel = document.getElementById('city-select');
+  var places = [];
+  var params = new URLSearchParams(location.search);
+  var wantCountry = params.get('country') || '';
+  var wantCity = params.get('city') || '';
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function fmtDate(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  }
+  function placeLabel(country, city) {
+    if (city && country) return city + ', ' + country;
+    return country || 'all covered places';
+  }
+  function reportCard(r) {
+    var href = '/#/report/' + encodeURIComponent(r.id);
+    var loc = [r.city, r.country].filter(Boolean).join(', ');
+    return '<article class="report-card"><h3><a href="' + href + '">' + esc(r.title) + '</a></h3>'
+      + '<div class="report-meta">' + esc(loc) + (loc ? ' · ' : '') + esc(fmtDate(r.createdAt))
+      + (r.authorUsername ? ' · by @' + esc(r.authorUsername) : '') + '</div>'
+      + '<div style="margin-bottom:6px"><span class="tag tag-cat">' + esc(r.category) + '</span>'
+      + '<span class="tag tag-sev-' + esc(r.severity || 'low') + '">' + esc(r.severity || 'low') + '</span>'
+      + '<span class="tag tag-verified">verified</span></div>'
+      + '<p class="report-desc">' + esc(String(r.description || '').slice(0, 400)) + '</p>'
+      + '<div class="report-meta"><a href="' + href + '">✓ ' + (r.confirmCount || 0) + ' confirmed · '
+      + (r.commentCount || 0) + ' comments</a> · <a href="' + href + '">View report &rarr;</a></div></article>';
+  }
+  function newsCard(a) {
+    var readHref = '/#/news/read?url=' + encodeURIComponent(a.url);
+    var img = a.imageUrl ? '<a href="' + readHref + '"><img class="news-card-img" src="' + esc(a.imageUrl) + '" alt="" loading="lazy" referrerpolicy="no-referrer"></a>' : '';
+    return '<article class="news-card">' + img + '<div class="news-card-body">'
+      + '<a class="news-card-title" href="' + readHref + '">' + esc(a.title) + '</a>'
+      + '<div class="news-source">' + esc(a.source || '') + (a.publishedAt ? ' · ' + esc(fmtDate(a.publishedAt)) : '')
+      + ' · <a href="' + esc(a.url) + '" target="_blank" rel="noopener noreferrer">Open original ↗</a></div></div></article>';
+  }
+  function fillCities(country, selectedCity) {
+    var p = places.filter(function (x) { return x.name === country; })[0];
+    citySel.innerHTML = '<option value="">Whole country</option>' + (p ? p.cities.map(function (c) {
+      return '<option value="' + esc(c) + '"' + (c === selectedCity ? ' selected' : '') + '>' + esc(c) + '</option>';
+    }).join('') : '');
+    citySel.disabled = !p;
+  }
+  function syncUrl(country, city) {
+    var q = new URLSearchParams();
+    if (country) q.set('country', country);
+    if (city) q.set('city', city);
+    var url = '/check' + (q.toString() ? '?' + q.toString() : '');
+    try { history.replaceState(null, '', url); } catch (e) { /* file:// or old browser */ }
+    return location.origin + url;
+  }
+  function load(country, city) {
+    var label = placeLabel(country, city);
+    document.getElementById('check-title').textContent = country ? 'Safety Check: ' + label : 'Safety Check';
+    document.title = (country ? 'Safety Check: ' + label + ' — DOVECHEK' : 'Safety Check — DOVECHEK') + ' | Check Before You Go';
+    document.getElementById('reports-heading').textContent = 'Latest verified reports' + (country ? ' — ' + label : '');
+    syncUrl(country, city);
+    ['reports-list', 'updates-list', 'news-list'].forEach(function (id) {
+      document.getElementById(id).innerHTML = '<p class="muted">Loading…</p>';
+    });
+    var q = new URLSearchParams();
+    if (country) q.set('country', country);
+    if (city) q.set('city', city);
+    fetch('/api/safety-check?' + q.toString(), { headers: { Accept: 'application/json' } })
+      .then(function (res) { if (!res.ok) throw new Error('bad response'); return res.json(); })
+      .then(function (data) {
+        places = data.places || [];
+        if (!countrySel.options.length || countrySel.options.length === 1) {
+          countrySel.innerHTML = '<option value="">All covered places</option>' + places.map(function (p) {
+            return '<option value="' + esc(p.name) + '"' + (p.name === country ? ' selected' : '') + '>' + esc(p.name) + '</option>';
+          }).join('');
+          fillCities(country, city);
+        }
+        document.getElementById('coverage-note').textContent = 'Covered places: '
+          + places.map(function (p) { return p.name + ' (' + p.cities.join(', ') + ')'; }).join(' · ')
+          + '. Reports are shown as filed; a city with few reports still shows country-wide news below.';
+        document.getElementById('check-updated').textContent = data.lastUpdated
+          ? 'Latest item shown: ' + fmtDate(data.lastUpdated) + ' · Page generated ' + fmtDate(data.generatedAt)
+          : 'Page generated ' + fmtDate(data.generatedAt);
+        var reports = data.reports || [];
+        document.getElementById('reports-list').innerHTML = reports.length
+          ? reports.map(reportCard).join('')
+          : '<div class="empty"><strong>No verified reports here yet</strong><p>Nothing verified has been filed for '
+            + esc(label) + ' yet. Check the news below, and if you see something, be the first to report it so others can check before they go.</p>'
+            + '<a class="btn btn-primary" href="/#/report">Report something</a></div>';
+        var updates = data.newsUpdates || [];
+        document.getElementById('updates-list').innerHTML = updates.length
+          ? updates.map(reportCard).join('')
+          : '<p class="muted">No DOVECHEK News updates for this place yet. See the <a href="/#/archive">archive</a> for all updates.</p>';
+        var agency = data.agencyNews || [];
+        document.getElementById('news-list').innerHTML = agency.length
+          ? agency.map(newsCard).join('')
+          : '<p class="muted">No agency safety news available for this place right now. Please check back later.</p>';
+      })
+      .catch(function () {
+        ['reports-list', 'updates-list', 'news-list'].forEach(function (id) {
+          document.getElementById(id).innerHTML = '<div class="empty"><strong>Could not load</strong><p>The server did not respond. Please try again in a moment.</p></div>';
+        });
+        document.getElementById('coverage-note').textContent = 'Covered places could not be loaded right now.';
+      });
+  }
+  countrySel.addEventListener('change', function () { fillCities(countrySel.value, ''); });
+  document.getElementById('check-btn').addEventListener('click', function () {
+    load(countrySel.value, citySel.disabled ? '' : citySel.value);
+  });
+  citySel.addEventListener('change', function () { load(countrySel.value, citySel.value); });
+  document.getElementById('share-btn').addEventListener('click', function () {
+    var url = syncUrl(countrySel.value, citySel.disabled ? '' : citySel.value);
+    var text = 'DOVECHEK Safety Check — ' + placeLabel(countrySel.value, citySel.disabled ? '' : citySel.value) + ': verified reports and safety news before you go.';
+    if (navigator.share) {
+      navigator.share({ title: document.title, text: text, url: url }).catch(function () {});
+    } else if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () {
+        document.getElementById('share-btn').textContent = 'Link copied';
+        setTimeout(function () { document.getElementById('share-btn').textContent = 'Share this check'; }, 2000);
+      }).catch(function () { window.prompt('Copy this link:', url); });
+    } else {
+      window.prompt('Copy this link:', url);
+    }
+  });
+  load(wantCountry, wantCity);
+})();
+</script>
+</body>
+</html>

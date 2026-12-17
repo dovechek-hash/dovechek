@@ -12,9 +12,9 @@ const inactivity = createInactivityWatcher({
     // A live call is genuine activity — never sign someone out mid-call.
     if (location.hash.startsWith('#/call/')) { inactivity.poke(); return; }
     inactivity.stop();
-    try { sessionStorage.setItem('dovechek_inactivity_logout', '1'); } catch { /* private mode */ }
+    try { sessionStorage.setItem('dovechek_inactivity_logout', String(Date.now())); } catch { /* private mode */ }
     await logout(); // ends the session server-side too, then fires dovechek:auth
-    toast('Signed out after 5 minutes of inactivity.');
+    toast('Signed out after a period of inactivity.');
     navigate('#/auth');
   },
 });
@@ -97,6 +97,21 @@ onWsMessage((data) => {
   }
   if (data.type === 'alert') { refreshAlertsBadge(); toast('New alert: ' + (data.alert?.message || data.alert?.title || 'update')); }
 });
+
+// Returning to the app is activity: in the Android WebView timers pause
+// while backgrounded and would otherwise fire the instant the app reopens,
+// signing out someone who was active when they left. Restart the clock on
+// resume/focus instead.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) inactivity.poke(); });
+window.addEventListener('pageshow', () => inactivity.poke());
+window.addEventListener('focus', () => inactivity.poke());
+
+// Inactivity window is tunable server-side (INACTIVITY_MINUTES env on
+// Render, default 5). Fetch once at boot; failure keeps the 5-minute default.
+fetch('/api/config').then(r => r.ok ? r.json() : null).then(cfg => {
+  const mins = Number(cfg && cfg.inactivityMinutes);
+  if (mins > 0) inactivity.setTimeoutMs(mins * 60 * 1000);
+}).catch(() => { /* keep default */ });
 
 window.addEventListener('dovechek:auth', () => {
   syncTopbar();

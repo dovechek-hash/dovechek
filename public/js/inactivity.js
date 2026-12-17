@@ -6,10 +6,10 @@
 // fake timers/listeners; in the app it runs against window/setTimeout.
 export const INACTIVITY_LIMIT_MS = 5 * 60 * 1000;
 
-const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
+const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'input', 'touchstart', 'scroll', 'wheel'];
 
 export function createInactivityWatcher({
-  timeoutMs = INACTIVITY_LIMIT_MS,
+  timeoutMs: initialTimeoutMs = INACTIVITY_LIMIT_MS,
   onTimeout,
   addEventListener,
   removeEventListener,
@@ -22,6 +22,7 @@ export function createInactivityWatcher({
   const setT = setTimer || setTimeout;
   const clearT = clearTimer || clearTimeout;
 
+  let timeoutMs = initialTimeoutMs;
   let timer = null;
   let running = false;
 
@@ -46,5 +47,6 @@ export function createInactivityWatcher({
     disarm();
     for (const e of ACTIVITY_EVENTS) off(e, handler, { passive: true });
   }
-  return { start, stop, poke, get running() { return running; } };
+  function setTimeoutMs(ms) { if (ms > 0) { timeoutMs = ms; if (running) arm(); } }
+  return { start, stop, poke, setTimeoutMs, get running() { return running; } };
 }

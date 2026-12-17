@@ -198,9 +198,14 @@ export async function renderAuth(el) {
   setTab(mode);
   // Arriving here after an inactivity auto-logout: explain what happened.
   try {
-    if (sessionStorage.getItem('dovechek_inactivity_logout') === '1') {
+    const flag = sessionStorage.getItem('dovechek_inactivity_logout');
+    if (flag) {
       sessionStorage.removeItem('dovechek_inactivity_logout');
-      showOk('You were signed out after 5 minutes of inactivity. Please sign in again.');
+      // Only explain a just-happened auto-logout; a stale flag (app closed
+      // before this page rendered) must not greet a fresh sign-in.
+      if (Date.now() - Number(flag) < 5 * 60 * 1000) {
+        showOk('You were signed out after a period of inactivity. Please sign in again.');
+      }
     }
   } catch { /* private mode */ }
 }

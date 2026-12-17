@@ -46,6 +46,7 @@ export async function refreshMe() {
 export function friendlyError(e) {
   if (e instanceof ApiError) {
     if (e.status === 0) return 'Could not reach the server. Check your connection and try again.';
+    if (e.status === 401 && e.body?.error === 'invalid_credentials') return 'Email or password is incorrect. Check both and try again — or tap "Forgot your password?" below. If you have not created an account yet, tap "Create account".';
     if (e.status === 401) return 'Your session has expired. Please sign in again.';
     if (e.status === 403) return e.body?.error === 'restricted' ? 'This account is restricted. Contact a moderator.' : (e.body?.detail || e.body?.error || 'You do not have permission to do that.');
     if (e.status === 429) return 'Too many attempts. Please wait a minute and try again.';

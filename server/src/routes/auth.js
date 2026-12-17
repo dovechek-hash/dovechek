@@ -73,11 +73,12 @@ router.post('/confirm', async (req, res) => {
 });
 
 router.post('/login', (req, res) => {
-  const { email, password } = req.body || {};
+  const { password } = req.body || {};
+  const email = String((req.body || {}).email || '').trim();
   if (!email || !password) return res.status(400).json({ error: 'missing_fields' });
   if (rateLimited(`${req.ip}:${String(email).toLowerCase()}:login`)) return res.status(429).json({ error: 'too_many_attempts' });
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(email).toLowerCase());
-  if (!user || !verifyPassword(password, user.password_hash)) return res.status(401).json({ error: 'invalid_credentials' });
+  if (!user || !verifyPassword(password, user.password_hash)) return res.status(401).json({ error: 'invalid_credentials', detail: 'Email or password is incorrect. Check both and try again.' });
   if (!user.confirmed) {
     if (requireEmailConfirmation()) return res.status(403).json({ error: 'account_unconfirmed', requiresConfirmation: true });
     // Confirmation paused: let accounts stuck unconfirmed sign in, and mark

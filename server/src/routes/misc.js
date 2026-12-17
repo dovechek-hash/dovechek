@@ -8,6 +8,13 @@ const { readArticle } = require('../reader');
 const { getOutbox } = require('../email');
 const router = express.Router();
 
+// Public client config. INACTIVITY_MINUTES (Render env) tunes the client's
+// inactivity auto-logout window; default 5 minutes as originally requested.
+router.get('/config', (req, res) => {
+  const mins = Number(process.env.INACTIVITY_MINUTES);
+  res.json({ inactivityMinutes: mins > 0 ? mins : 5 });
+});
+
 // Live reporting (real-time text threads + comments; live *video* is out of scope)
 router.post('/live', requireAuth, requireNotRestricted, (req, res) => {
   const { title, description, location, country, city } = req.body || {};

@@ -1,10 +1,10 @@
 // Full Privacy Policy and Terms of Service for DOVECHEK.
 // Drafted for a community safety app that collects emails, reports and photos.
-// Last updated: 3 December 2026.
+// Last updated: 18 December 2026.
 
 export const PRIVACY_HTML = `
 <h1>Privacy Policy</h1>
-<p class="muted">Last updated: 3 December 2026</p>
+<p class="muted">Last updated: 18 December 2026</p>
 <p>DOVECHEK ("we", "us", "our") operates the DOVECHEK community safety platform at dovechek.com (the "Service"). This Privacy Policy explains what information we collect, how we use it, and the choices you have. If you do not agree with this policy, please do not use the Service.</p>
 
 <h2>1. Information we collect</h2>
@@ -53,10 +53,14 @@ export const PRIVACY_HTML = `
 <h2>9. Security</h2>
 <p>We protect your information with reasonable technical and organisational measures, including encrypted password storage, hashed session tokens, rate-limiting on sign-in attempts, and access controls that limit who can see moderation data. No system is completely secure, and we cannot guarantee absolute security. If you believe your account has been compromised, reset your password immediately and contact us.</p>
 
-<h2>10. Changes to this policy</h2>
+<h2>10. Analytics and usage statistics</h2>
+<p>We use Google Analytics to understand how our public pages are used — for example, how many people visit Safety Check, the Archive and our news pages, which places they check, and which sites send visitors to us. This helps us improve DOVECHEK and decide what to build next.</p>
+<p>Google Analytics collects anonymous usage statistics such as the pages viewed, approximate location (country and city level), device and browser type, and the referring website. It does not run on sign-in pages, report forms, private messages or calls, and we do not send Google your name, email address, message content or report details. Advertising features are switched off, and we do not sell your data.</p>
+<p>You can opt out by blocking cookies/analytics in your browser settings, or by installing Google's Analytics opt-out browser add-on.</p>
+<h2>11. Changes to this policy</h2>
 <p>We may update this Privacy Policy from time to time. We will post the new version on this page and update the "Last updated" date. If the changes are significant, we will notify you in the app or by email. Continued use of the Service after a change means you accept the updated policy.</p>
 
-<h2>11. Contact</h2>
+<h2>12. Contact</h2>
 <p>For privacy questions or requests, contact the DOVECHEK team through the contact details published on dovechek.com, or email privacy@dovechek.com.</p>`;
 
 export const TERMS_HTML = `

@@ -32,6 +32,7 @@
   .check-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
   .check-actions .btn{border:0}
 </style>
+<script src="/js/analytics.js" data-page="/check" data-title="Safety Check"></script>
 </head>
 <body>
 <header class="topbar">
@@ -156,6 +157,7 @@
     document.title = (country ? 'Safety Check: ' + label + ' — DOVECHEK' : 'Safety Check — DOVECHEK') + ' | Check Before You Go';
     document.getElementById('reports-heading').textContent = 'Latest verified reports' + (country ? ' — ' + label : '');
     syncUrl(country, city);
+    if (country && window.dovechekAnalytics) window.dovechekAnalytics.event('safety_check_view', { country: country, city: city || '(whole country)' });
     ['reports-list', 'updates-list', 'news-list'].forEach(function (id) {
       document.getElementById(id).innerHTML = '<p class="muted">Loading…</p>';
     });
@@ -206,6 +208,7 @@
   });
   citySel.addEventListener('change', function () { load(countrySel.value, citySel.value); });
   document.getElementById('share-btn').addEventListener('click', function () {
+    if (window.dovechekAnalytics) window.dovechekAnalytics.event('safety_check_share', { country: countrySel.value || '(all covered places)', city: citySel.disabled ? '' : (citySel.value || '(whole country)') });
     var url = syncUrl(countrySel.value, citySel.disabled ? '' : citySel.value);
     var text = 'DOVECHEK Safety Check — ' + placeLabel(countrySel.value, citySel.disabled ? '' : citySel.value) + ': verified reports and safety news before you go.';
     if (navigator.share) {

@@ -210,12 +210,30 @@ input,select,textarea{font-family:inherit;font-size:1rem;color:var(--ink)}
 .call-status.failed{color:#fca5a5}
 .call-controls{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px}
 .call-controls .btn{border-radius:50%;width:52px;height:52px;padding:0;font-size:1.2rem}
-.incoming-call{position:fixed;inset:0;z-index:100;background:rgba(10,31,60,.75);display:flex;
-  align-items:center;justify-content:center;padding:20px}
-.incoming-card{background:#fff;border-radius:20px;padding:28px;text-align:center;max-width:340px;width:100%;box-shadow:var(--shadow-lg)}
-.incoming-avatar{width:72px;height:72px;border-radius:50%;background:var(--navy);color:#fff;display:flex;
-  align-items:center;justify-content:center;font-size:1.8rem;font-weight:800;margin:0 auto 12px}
-.incoming-actions{display:flex;gap:12px;justify-content:center;margin-top:18px}
+/* Incoming-call full-screen overlay + outgoing calling hero (DOVECHEK navy/red) */
+.incoming-call{position:fixed;inset:0;z-index:1000;background:linear-gradient(180deg,#10233F 0%,#0a1830 70%,#5c1216 130%);display:flex;align-items:center;justify-content:center;padding:24px;color:#fff}
+.incoming-call.hidden{display:none}
+.incoming-card{text-align:center;max-width:380px;width:100%}
+.incoming-brand{letter-spacing:.35em;font-weight:800;font-size:.8rem;color:#fca5a5;margin:0 0 28px}
+.incoming-avatar-wrap{position:relative;width:132px;height:132px;margin:0 auto 22px}
+.incoming-avatar{position:relative;z-index:2;width:132px;height:132px;border-radius:50%;background:#fff;color:var(--navy);display:flex;align-items:center;justify-content:center;font-size:3.2rem;font-weight:800;box-shadow:0 10px 34px rgba(0,0,0,.45)}
+.incoming-pulse{position:absolute;inset:0;border-radius:50%;border:3px solid rgba(217,48,54,.75);animation:incomingPulse 1.8s ease-out infinite}
+.incoming-pulse.delay{animation-delay:.9s}
+@keyframes incomingPulse{0%{transform:scale(1);opacity:.9}100%{transform:scale(1.65);opacity:0}}
+.incoming-card h2{margin:0 0 6px;font-size:1.5rem}
+.incoming-name{font-size:1.25rem;font-weight:700;margin:0 0 4px}
+.incoming-card #incoming-sub{color:#c7d3e4;margin:0}
+.incoming-actions{display:flex;gap:56px;justify-content:center;margin-top:44px}
+.incoming-action{display:flex;flex-direction:column;align-items:center;gap:10px;font-size:.9rem;color:#e5edf7}
+.call-round-btn{width:72px;height:72px;border-radius:50%;border:none;font-size:1.7rem;color:#fff;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.4);transition:transform .15s}
+.call-round-btn:active{transform:scale(.93)}
+.call-round-btn.accept{background:#16a34a;animation:acceptBounce 1.2s ease-in-out infinite}
+.call-round-btn.decline{background:var(--red,#D93036)}
+@keyframes acceptBounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+.call-hero{padding:18px 0 6px}
+.call-hero .incoming-avatar-wrap{width:104px;height:104px}
+.call-hero .incoming-avatar{width:104px;height:104px;font-size:2.5rem}
+.call-hero-name{font-size:1.2rem;font-weight:700;margin:0}
 
 /* ---------- Tables / admin ---------- */
 .table-wrap{overflow-x:auto}

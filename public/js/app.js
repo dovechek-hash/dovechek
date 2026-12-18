@@ -4,6 +4,7 @@ import { currentUser, isAuthed, logout, refreshMe } from './auth.js';
 import { api } from './api.js';
 import { connectWs, disconnectWs, onWsMessage } from './ws.js';
 import { createInactivityWatcher } from './inactivity.js';
+import { startRingtone, stopTones } from './ringtone.js';
 
 // Auto-logout after 5 minutes with no interaction (click, tap, keypress,
 // scroll). Runs only while signed in; the auth listener below starts/stops it.
@@ -57,16 +58,26 @@ async function refreshAlertsBadge() {
 
 // Incoming-call overlay: shown when WS (or polling) reports a ringing call for us.
 let incomingCallId = null;
+let incomingRingTimer = null;
 function showIncomingCall(call) {
   incomingCallId = call.id;
   const box = document.getElementById('incoming-call');
-  document.getElementById('incoming-title').textContent = (call.kind === 'video' ? 'Incoming video call' : 'Incoming audio call');
+  document.getElementById('incoming-title').textContent = (call.kind === 'video' ? 'Incoming video call…' : 'Incoming call…');
   const callerLabel = call.callerUsername ? '@' + call.callerUsername : 'a DOVECHEK user';
-  document.getElementById('incoming-sub').textContent = 'From ' + callerLabel + '.';
+  document.getElementById('incoming-name').textContent = callerLabel;
+  document.getElementById('incoming-sub').textContent = 'DOVECHEK ' + (call.kind === 'video' ? 'video' : 'audio') + ' call';
   document.getElementById('incoming-avatar').textContent = String(call.callerUsername || '?').charAt(0).toUpperCase();
   box.classList.remove('hidden');
+  startRingtone(); // audible ring + vibration where supported
+  clearTimeout(incomingRingTimer);
+  incomingRingTimer = setTimeout(hideIncomingCall, 60000); // stop ringing after 60s unanswered
 }
-function hideIncomingCall() { incomingCallId = null; document.getElementById('incoming-call').classList.add('hidden'); }
+function hideIncomingCall() {
+  incomingCallId = null;
+  clearTimeout(incomingRingTimer);
+  stopTones();
+  document.getElementById('incoming-call').classList.add('hidden');
+}
 
 document.getElementById('incoming-accept').addEventListener('click', async () => {
   if (!incomingCallId) return;

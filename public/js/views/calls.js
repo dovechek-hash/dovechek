@@ -5,6 +5,7 @@ import { api, esc } from '../api.js';
 import { currentUser, friendlyError } from '../auth.js';
 import { onWsMessage, wsSend } from '../ws.js';
 import { toast } from '../app.js';
+import { startRingback, stopTones, unlockAudio } from '../ringtone.js';
 
 let pc = null, localStream = null, pollTimer = null, lastSeq = 0, remoteDescSet = false;
 let queuedCandidates = [];
@@ -12,6 +13,7 @@ let callEnded = false;
 
 function cleanupCall() {
   callEnded = true;
+  stopTones();
   clearInterval(pollTimer);
   if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
   if (pc) { try { pc.close(); } catch { /* ignore */ } pc = null; }
@@ -25,6 +27,10 @@ export async function renderCall(el, callId) {
   el.innerHTML = `
     <div class="page-head"><h1>Call</h1><p>Audio and video calls are peer-to-peer. If the connection cannot be established, you will see a plain-language explanation — not a silent failure.</p></div>
     <div class="call-stage">
+      <div class="call-hero" id="call-hero">
+        <div class="incoming-avatar-wrap"><span class="incoming-pulse"></span><span class="incoming-pulse delay"></span><div class="incoming-avatar" id="call-avatar">?</div></div>
+        <p class="call-hero-name" id="call-hero-name">DOVECHEK call</p>
+      </div>
       <div class="call-videos">
         <div><p class="small" style="color:#c7d3e4">You</p><video id="local-video" autoplay muted playsinline></video></div>
         <div><p class="small" style="color:#c7d3e4">Other person</p><video id="remote-video" autoplay playsinline></video></div>
@@ -62,6 +68,9 @@ export async function renderCall(el, callId) {
   }
   const kind = call.kind || 'audio';
   const isCaller = call.callerId === me.id || call.caller?.id === me.id;
+  const otherUsername = isCaller ? call.calleeUsername : call.callerUsername;
+  el.querySelector('#call-hero-name').textContent = otherUsername ? '@' + otherUsername : 'DOVECHEK user';
+  el.querySelector('#call-avatar').textContent = String(otherUsername || '?').charAt(0).toUpperCase();
 
   // 2. Local media.
   try {
@@ -117,9 +126,9 @@ export async function renderCall(el, callId) {
   pc.onconnectionstatechange = () => {
     if (!pc) return;
     const s = pc.connectionState;
-    if (s === 'connected') setStatus('Connected', 'connected', 'You are now connected. Speak normally.');
+    if (s === 'connected') { stopTones(); el.querySelector('#call-hero')?.classList.add('hidden'); setStatus('Connected', 'connected', 'You are now connected. Speak normally.'); }
     else if (s === 'connecting') setStatus('Connecting…', '', 'Establishing a secure peer-to-peer connection.');
-    else if (s === 'failed') setStatus('Connection failed', 'failed', 'The call could not connect. This is often a network or firewall issue — try again, or switch to a different network. Your messages still work.');
+    else if (s === 'failed') { stopTones(); setStatus('Connection failed', 'failed', 'The call could not connect. This is often a network or firewall issue — try again, or switch to a different network. Your messages still work.'); }
     else if (s === 'disconnected') setStatus('Connection lost', 'failed', 'The connection dropped. It will try to recover — if it does not, end the call and try again.');
     else if (s === 'closed') setStatus('Call ended', '', '');
   };
@@ -133,7 +142,9 @@ export async function renderCall(el, callId) {
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       await sendSignal('offer', offer);
-      setStatus('Ringing…', '', 'Waiting for the other person to answer.');
+      unlockAudio();
+      startRingback(); // caller hears ringing while waiting
+      setStatus('Calling…', '', 'Ringing — waiting for the other person to answer.');
     } catch (err) {
       setStatus('Call failed', 'failed', 'The call could not be started. ' + friendlyError(err));
     }

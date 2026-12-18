@@ -37,6 +37,7 @@ export async function renderCall(el, callId) {
       </div>
       <p class="call-status" id="call-status">Connecting…</p>
       <p class="small" id="call-detail" style="color:#c7d3e4">Setting up a secure connection.</p>
+      <p class="small" id="call-diagnostics" style="display:none;color:#fbbf24;word-break:break-word"></p>
       <div class="call-controls">
         <button class="btn btn-navy" type="button" id="mute-btn" title="Mute microphone">🎙️</button>
         <button class="btn btn-danger" type="button" id="end-btn" title="End call">✕</button>
@@ -46,6 +47,24 @@ export async function renderCall(el, callId) {
 
   const statusEl = el.querySelector('#call-status');
   const detailEl = el.querySelector('#call-detail');
+  const diagEl = el.querySelector('#call-diagnostics');
+  // Diagnostics (counts only — never credentials, IPs or candidate strings):
+  // how many local ICE candidates of each type were gathered, how many TURN
+  // URLs the server handed us, and ICE errors. Shown only if the call fails,
+  // so a screenshot of the failure screen tells us why.
+  const diag = { host: 0, srflx: 0, relay: 0, prflx: 0, other: 0, turnUrls: 0, stunUrls: 0, iceErrors: 0, lastIceError: null, gatheringDone: false };
+  function showDiagnostics() {
+    if (!diagEl) return;
+    const network = diag.host + diag.srflx + diag.prflx;
+    const iceState = pc ? pc.iceConnectionState : 'unknown';
+    diagEl.textContent = 'Diagnostics: relay candidates ' + diag.relay +
+      ' \u00b7 network candidates ' + network + ' (host ' + diag.host + ', srflx ' + diag.srflx + ')' +
+      ' \u00b7 TURN servers in config: ' + diag.turnUrls +
+      ' \u00b7 ICE: ' + iceState +
+      (diag.iceErrors ? ' \u00b7 ICE errors: ' + diag.iceErrors + ' (last code ' + diag.lastIceError + ')' : '') +
+      (diag.gatheringDone ? '' : ' \u00b7 gathering incomplete');
+    diagEl.style.display = '';
+  }
   const localVideo = el.querySelector('#local-video');
   const remoteVideo = el.querySelector('#remote-video');
   const videosEl = el.querySelector('#call-videos');
@@ -75,6 +94,12 @@ export async function renderCall(el, callId) {
     call = callData.call || callData;
     const ice = await api('/api/calls/ice');
     iceServers = ice.iceServers || [{ urls: 'stun:stun.l.google.com:19302' }];
+    for (const srv of iceServers) {
+      for (const u of [].concat(srv.urls || [])) {
+        if (/^turns?:/i.test(u)) diag.turnUrls += 1;
+        else if (/^stuns?:/i.test(u)) diag.stunUrls += 1;
+      }
+    }
   } catch (err) {
     setStatus('Call unavailable', 'failed', friendlyError(err));
     return;
@@ -142,18 +167,24 @@ export async function renderCall(el, callId) {
     wsSend({ type: 'call_signal', callId, signalType: type, payload });
     try { await api(`/api/calls/${encodeURIComponent(callId)}/signal`, { method: 'POST', body: { type, payload } }); } catch { /* WS may have delivered it */ }
   }
-  pc.onicecandidate = (e) => { if (e.candidate) sendSignal('candidate', { candidate: e.candidate }); };
+  pc.onicecandidate = (e) => {
+    if (!e.candidate) { diag.gatheringDone = true; return; }
+    const type = e.candidate.type || ((/ typ (\w+)/.exec(e.candidate.candidate || '') || [])[1]) || 'other';
+    if (Object.prototype.hasOwnProperty.call(diag, type)) diag[type] += 1; else diag.other += 1;
+    sendSignal('candidate', { candidate: e.candidate });
+  };
+  pc.onicecandidateerror = (e) => { diag.iceErrors += 1; diag.lastIceError = e.errorCode || 'unknown'; };
   pc.onconnectionstatechange = () => {
     if (!pc) return;
     const s = pc.connectionState;
     if (s === 'connected') { stopTones(); isConnected = true; updateVideoVisibility(); setStatus('Connected', 'connected', 'You are now connected. Speak normally.'); }
     else if (s === 'connecting') { isConnected = false; updateVideoVisibility(); setStatus('Connecting…', '', 'Establishing a secure peer-to-peer connection.'); }
-    else if (s === 'failed') { stopTones(); isConnected = false; updateVideoVisibility(); setStatus('Connection failed', 'failed', 'The call could not connect. This is often a network or firewall issue — try again, or switch to a different network. Your messages still work.'); }
+    else if (s === 'failed') { stopTones(); isConnected = false; updateVideoVisibility(); setStatus('Connection failed', 'failed', 'The call could not connect. This is often a network or firewall issue — try again, or switch to a different network. Your messages still work.'); showDiagnostics(); }
     else if (s === 'disconnected') { isConnected = false; updateVideoVisibility(); setStatus('Connection lost', 'failed', 'The connection dropped. It will try to recover — if it does not, end the call and try again.'); }
     else if (s === 'closed') { isConnected = false; updateVideoVisibility(); setStatus('Call ended', '', ''); }
   };
   pc.oniceconnectionstatechange = () => {
-    if (pc && pc.iceConnectionState === 'failed') setStatus('Connection failed', 'failed', 'The call could not connect (network/firewall). Try again on a different network.');
+    if (pc && pc.iceConnectionState === 'failed') { setStatus('Connection failed', 'failed', 'The call could not connect (network/firewall). Try again on a different network.'); showDiagnostics(); }
   };
 
   // 4. Caller creates the offer; callee answers when the offer arrives.

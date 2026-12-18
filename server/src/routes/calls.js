@@ -36,7 +36,28 @@ function buildIceServers() {
   ];
 }
 
-const ICE_SERVERS = buildIceServers();
+// Diagnostics logging: presence + lengths of the TURN env vars and the TURN
+// hostnames handed out — never the username/credential values themselves.
+function turnHostnames(servers) {
+  const hosts = new Set();
+  for (const srv of servers) {
+    for (const u of [].concat(srv.urls || [])) {
+      const m = /^turns?:([^:?/]+)/i.exec(String(u));
+      if (m) hosts.add(m[1]);
+    }
+  }
+  return [...hosts];
+}
+function logIceConfig(context, servers) {
+  const username = (process.env.TURN_USERNAME || '').trim();
+  const credential = (process.env.TURN_CREDENTIAL || '').trim();
+  const privateRelay = Boolean(username && credential);
+  console.log('[calls] ICE config (' + context + '): private relay ' + (privateRelay ? 'ON' : 'OFF (public Open Relay fallback)') +
+    ' | TURN_USERNAME ' + (username ? 'present, length ' + username.length : 'MISSING') +
+    ' | TURN_CREDENTIAL ' + (credential ? 'present, length ' + credential.length : 'MISSING') +
+    ' | TURN hostnames: ' + (turnHostnames(servers).join(', ') || 'none'));
+}
+logIceConfig('startup', buildIceServers());
 
 function callView(c) {
   return { id: c.id, callerId: c.caller_id, callerUsername: usernameFor(c.caller_id), calleeId: c.callee_id, calleeUsername: usernameFor(c.callee_id), kind: c.kind, status: c.status, createdAt: c.created_at, updatedAt: c.updated_at };
@@ -48,7 +69,11 @@ function getCall(req, res) {
   return c;
 }
 
-router.get('/calls/ice', requireAuth, (req, res) => res.json({ iceServers: ICE_SERVERS }));
+router.get('/calls/ice', requireAuth, (req, res) => {
+  const iceServers = buildIceServers(); // per request, so the log reflects current env
+  logIceConfig('GET /calls/ice', iceServers);
+  res.json({ iceServers });
+});
 
 router.post('/calls', requireAuth, (req, res) => {
   const { calleeId, kind } = req.body || {};

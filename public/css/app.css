@@ -202,9 +202,11 @@ input,select,textarea{font-family:inherit;font-size:1rem;color:var(--ink)}
 .composer{display:flex;gap:8px;margin-top:14px}
 .composer input{flex:1;padding:11px 13px;border:1px solid #cbd5e1;border-radius:999px}
 .call-stage{background:var(--navy);border-radius:var(--radius);padding:16px;color:#fff;text-align:center}
-.call-videos{display:grid;gap:10px;grid-template-columns:1fr}
-@media(min-width:640px){.call-videos{grid-template-columns:1fr 1fr}}
-.call-videos video{width:100%;aspect-ratio:4/3;background:#000;border-radius:12px;object-fit:cover}
+.call-videos{position:relative}
+.call-videos.hidden{display:none!important}
+.call-remote-video{display:block;width:100%;aspect-ratio:4/3;background:#0a1830;border-radius:12px;object-fit:cover}
+.call-local-video{position:absolute;right:10px;bottom:10px;width:28%;max-width:140px;aspect-ratio:3/4;background:#0a1830;border:2px solid rgba(255,255,255,.65);border-radius:10px;object-fit:cover;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.call-hero.connected .incoming-pulse{display:none}
 .call-status{font-weight:700;margin:10px 0}
 .call-status.connected{color:#5eead4}
 .call-status.failed{color:#fca5a5}

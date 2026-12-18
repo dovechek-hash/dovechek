@@ -31,9 +31,9 @@ export async function renderCall(el, callId) {
         <div class="incoming-avatar-wrap"><span class="incoming-pulse"></span><span class="incoming-pulse delay"></span><div class="incoming-avatar" id="call-avatar">?</div></div>
         <p class="call-hero-name" id="call-hero-name">DOVECHEK call</p>
       </div>
-      <div class="call-videos">
-        <div><p class="small" style="color:#c7d3e4">You</p><video id="local-video" autoplay muted playsinline></video></div>
-        <div><p class="small" style="color:#c7d3e4">Other person</p><video id="remote-video" autoplay playsinline></video></div>
+      <div class="call-videos hidden" id="call-videos">
+        <video id="remote-video" class="call-remote-video" autoplay playsinline></video>
+        <video id="local-video" class="call-local-video" autoplay muted playsinline></video>
       </div>
       <p class="call-status" id="call-status">Connecting…</p>
       <p class="small" id="call-detail" style="color:#c7d3e4">Setting up a secure connection.</p>
@@ -48,6 +48,19 @@ export async function renderCall(el, callId) {
   const detailEl = el.querySelector('#call-detail');
   const localVideo = el.querySelector('#local-video');
   const remoteVideo = el.querySelector('#remote-video');
+  const videosEl = el.querySelector('#call-videos');
+  const heroEl = el.querySelector('#call-hero');
+  // Video area appears ONLY for a connected video call with a live remote
+  // stream. Ringing/connecting and audio-only calls show the hero alone —
+  // never an empty <video> (which Android renders as a grey play placeholder).
+  let callKind = 'audio', isConnected = false, remoteVideoActive = false;
+  function updateVideoVisibility() {
+    const showVideo = callKind === 'video' && isConnected && remoteVideoActive;
+    videosEl.classList.toggle('hidden', !showVideo);
+    heroEl.classList.toggle('hidden', showVideo);
+    heroEl.classList.toggle('connected', isConnected && !showVideo);
+  }
+  remoteVideo.addEventListener('playing', () => { remoteVideoActive = true; updateVideoVisibility(); });
 
   function setStatus(text, cls, detail) {
     statusEl.textContent = text;
@@ -67,6 +80,8 @@ export async function renderCall(el, callId) {
     return;
   }
   const kind = call.kind || 'audio';
+  callKind = kind;
+  updateVideoVisibility();
   const isCaller = call.callerId === me.id || call.caller?.id === me.id;
   const otherUsername = isCaller ? call.calleeUsername : call.callerUsername;
   el.querySelector('#call-hero-name').textContent = otherUsername ? '@' + otherUsername : 'DOVECHEK user';
@@ -75,8 +90,7 @@ export async function renderCall(el, callId) {
   // 2. Local media.
   try {
     localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: kind === 'video' });
-    localVideo.srcObject = localStream;
-    if (kind === 'audio') localVideo.style.display = 'none';
+    if (kind === 'video') localVideo.srcObject = localStream;
   } catch {
     setStatus('Microphone unavailable', 'failed', 'Your browser blocked the microphone (or no microphone was found). Allow microphone access and try again — the call cannot start without it.');
     return;
@@ -85,7 +99,13 @@ export async function renderCall(el, callId) {
   // 3. Peer connection.
   pc = new RTCPeerConnection({ iceServers });
   localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
-  pc.ontrack = (e) => { remoteVideo.srcObject = e.streams[0]; };
+  pc.ontrack = (e) => {
+    remoteVideo.srcObject = e.streams[0];
+    remoteVideo.play?.().catch(() => { /* autoplay of remote media is allowed once call UI is open */ });
+    if (e.track && e.track.kind === 'video') {
+      e.track.addEventListener('unmute', () => { remoteVideoActive = true; updateVideoVisibility(); });
+    }
+  };
 
   async function flushQueuedCandidates() {
     if (!remoteDescSet) return;
@@ -126,11 +146,11 @@ export async function renderCall(el, callId) {
   pc.onconnectionstatechange = () => {
     if (!pc) return;
     const s = pc.connectionState;
-    if (s === 'connected') { stopTones(); el.querySelector('#call-hero')?.classList.add('hidden'); setStatus('Connected', 'connected', 'You are now connected. Speak normally.'); }
-    else if (s === 'connecting') setStatus('Connecting…', '', 'Establishing a secure peer-to-peer connection.');
-    else if (s === 'failed') { stopTones(); setStatus('Connection failed', 'failed', 'The call could not connect. This is often a network or firewall issue — try again, or switch to a different network. Your messages still work.'); }
-    else if (s === 'disconnected') setStatus('Connection lost', 'failed', 'The connection dropped. It will try to recover — if it does not, end the call and try again.');
-    else if (s === 'closed') setStatus('Call ended', '', '');
+    if (s === 'connected') { stopTones(); isConnected = true; updateVideoVisibility(); setStatus('Connected', 'connected', 'You are now connected. Speak normally.'); }
+    else if (s === 'connecting') { isConnected = false; updateVideoVisibility(); setStatus('Connecting…', '', 'Establishing a secure peer-to-peer connection.'); }
+    else if (s === 'failed') { stopTones(); isConnected = false; updateVideoVisibility(); setStatus('Connection failed', 'failed', 'The call could not connect. This is often a network or firewall issue — try again, or switch to a different network. Your messages still work.'); }
+    else if (s === 'disconnected') { isConnected = false; updateVideoVisibility(); setStatus('Connection lost', 'failed', 'The connection dropped. It will try to recover — if it does not, end the call and try again.'); }
+    else if (s === 'closed') { isConnected = false; updateVideoVisibility(); setStatus('Call ended', '', ''); }
   };
   pc.oniceconnectionstatechange = () => {
     if (pc && pc.iceConnectionState === 'failed') setStatus('Connection failed', 'failed', 'The call could not connect (network/firewall). Try again on a different network.');
@@ -187,6 +207,7 @@ export async function renderCall(el, callId) {
   async function endCall(msg) {
     if (callEnded) return;
     cleanupCall(); off();
+    isConnected = false; remoteVideoActive = false; updateVideoVisibility();
     setStatus('Call ended', '', msg || '');
     toast(msg || 'Call ended.');
     setTimeout(() => { if (document.body.contains(el)) location.hash = '#/messages'; }, 1200);

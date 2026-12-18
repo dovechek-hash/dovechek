@@ -1,8 +1,8 @@
 // Report view: submit a report (up to 4 photos as base64), route safety checker,
 // nearby emergency services, and the single-report detail page.
-import { api, COUNTRIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo } from '../api.js';
-import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js';
-import { toast } from '../app.js';
+import { api, COUNTRIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo } from '../api.js?v=20261218';
+import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261218';
+import { toast } from '../app.js?v=20261218';
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 let picker = null, pickerMarker = null;

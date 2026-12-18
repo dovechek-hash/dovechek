@@ -1,6 +1,6 @@
 // Safety Map view: Leaflet markers from real /api/reports data, list toggle,
 // country filter. Degrades gracefully to the list view if Leaflet or tiles fail.
-import { api, COUNTRIES, esc, reportCard, emptyReports, severityTag, statusTag, timeAgo } from '../api.js';
+import { api, COUNTRIES, esc, reportCard, emptyReports, severityTag, statusTag, timeAgo } from '../api.js?v=20261218';
 
 const CENTERS = { Canada: [56.1, -106.3], Nigeria: [9.1, 8.7], UK: [54.5, -2.5], US: [39.8, -98.6] };
 const ZOOMS = { Canada: 4, Nigeria: 6, UK: 6, US: 4 };

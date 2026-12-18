@@ -1,6 +1,6 @@
 // Legal pages rendered inside the SPA; the same full text is also saved as
 // standalone files at public/legal/privacy.html and public/legal/terms.html.
-import { PRIVACY_HTML, TERMS_HTML } from './legalText.js';
+import { PRIVACY_HTML, TERMS_HTML } from './legalText.js?v=20261218';
 
 export async function renderLegal(el, which) {
   const isPrivacy = which === 'privacy';

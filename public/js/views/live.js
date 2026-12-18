@@ -1,10 +1,10 @@
 // Live reporting UI: start a live incident thread, real-time comments.
 // Live video streaming is out of scope (needs a media server) — this is
 // real-time text updates + comments, and the UI says so plainly.
-import { api, COUNTRIES, esc, timeAgo } from '../api.js';
-import { isAuthed, currentUser, friendlyError } from '../auth.js';
-import { onWsMessage } from '../ws.js';
-import { toast } from '../app.js';
+import { api, COUNTRIES, esc, timeAgo } from '../api.js?v=20261218';
+import { isAuthed, currentUser, friendlyError } from '../auth.js?v=20261218';
+import { onWsMessage } from '../ws.js?v=20261218';
+import { toast } from '../app.js?v=20261218';
 
 export async function renderLive(el) {
   el.innerHTML = `

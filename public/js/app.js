@@ -1,10 +1,10 @@
 // DOVECHEK app bootstrap: top bar, alerts badge, incoming-call listener, toasts.
-import { initRouter, navigate, route } from './router.js';
-import { currentUser, isAuthed, logout, refreshMe } from './auth.js';
-import { api } from './api.js';
-import { connectWs, disconnectWs, onWsMessage } from './ws.js';
-import { createInactivityWatcher } from './inactivity.js';
-import { startRingtone, stopTones } from './ringtone.js';
+import { initRouter, navigate, route } from './router.js?v=20261218';
+import { currentUser, isAuthed, logout, refreshMe } from './auth.js?v=20261218';
+import { api } from './api.js?v=20261218';
+import { connectWs, disconnectWs, onWsMessage } from './ws.js?v=20261218';
+import { createInactivityWatcher } from './inactivity.js?v=20261218';
+import { startRingtone, stopTones } from './ringtone.js?v=20261218';
 
 // Auto-logout after 5 minutes with no interaction (click, tap, keypress,
 // scroll). Runs only while signed in; the auth listener below starts/stops it.

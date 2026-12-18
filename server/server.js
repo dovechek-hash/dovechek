@@ -23,12 +23,30 @@ app.use('/api', require('./src/routes/misc'));
 // agent has not built it yet, so the server still starts cleanly.
 const publicDir = path.join(__dirname, '..', 'public');
 // Safety Check: a real, shareable, indexable URL (not a hash route).
+// Cache policy: HTML and app JS/CSS must always revalidate so phones and
+// the Android WebView pick up updates immediately (ETag makes this a cheap
+// 304 when unchanged). Versioned URLs (?v=...) in the HTML/imports also
+// bust any cache that ignores revalidation. Vendor files and images may
+// cache longer.
+function cacheHeaders(res, filePath) {
+  if (/\.html$/i.test(filePath)) {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  } else if (/\.(?:js|css)$/i.test(filePath) && !filePath.includes(`${path.sep}vendor${path.sep}`)) {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  } else if (/\.(?:png|jpe?g|gif|svg|webp|ico)$/i.test(filePath)) {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+  }
+}
 app.get(['/check', '/check/'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.sendFile(path.join(publicDir, 'check.html'));
 });
-app.use(express.static(publicDir));
+app.use(express.static(publicDir, { setHeaders: cacheHeaders }));
 app.get(/.*/, (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.sendFile(path.join(publicDir, 'index.html'), (err) => { if (err) res.status(404).send('DOVECHEK API is running. Frontend not built yet.'); });
 });
 

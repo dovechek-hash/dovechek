@@ -1,8 +1,8 @@
 // Admin / moderation UI: verify reports, flag queue, role grants, restrict
 // accounts with a reason, moderation action log. Moderator+ only.
-import { api, esc, timeAgo } from '../api.js';
-import { currentUser, isAuthed, isModPlus, isAdmin, friendlyError } from '../auth.js';
-import { toast } from '../app.js';
+import { api, esc, timeAgo } from '../api.js?v=20261218';
+import { currentUser, isAuthed, isModPlus, isAdmin, friendlyError } from '../auth.js?v=20261218';
+import { toast } from '../app.js?v=20261218';
 
 // In-page replacement for window.prompt(): native prompts are auto-dismissed
 // by some browsers/automation, which silently cancelled moderation actions.

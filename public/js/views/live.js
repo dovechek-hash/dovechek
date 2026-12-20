@@ -1,10 +1,10 @@
 // Live reporting UI: start a live incident thread, real-time comments.
 // Live video streaming is out of scope (needs a media server) — this is
 // real-time text updates + comments, and the UI says so plainly.
-import { api, COUNTRIES, esc, timeAgo } from '../api.js?v=20261218';
-import { isAuthed, currentUser, friendlyError } from '../auth.js?v=20261218';
-import { onWsMessage } from '../ws.js?v=20261218';
-import { toast } from '../app.js?v=20261218';
+import { api, countryOptions, esc, timeAgo } from '../api.js?v=20261219';
+import { isAuthed, currentUser, friendlyError } from '../auth.js?v=20261219';
+import { onWsMessage } from '../ws.js?v=20261219';
+import { toast } from '../app.js?v=20261219';
 
 export async function renderLive(el) {
   el.innerHTML = `
@@ -16,7 +16,7 @@ export async function renderLive(el) {
         <div class="field"><label for="lv-title">Title *</label><input id="lv-title" required maxlength="120" placeholder="e.g. Road blocked on Ikorodu Road right now"></div>
         <div class="field"><label for="lv-desc">What is happening? *</label><textarea id="lv-desc" required maxlength="1000" style="min-height:80px" placeholder="Describe what is happening, as it happens."></textarea></div>
         <div class="field-row">
-          <div class="field"><label for="lv-country">Country</label><select id="lv-country"><option value="">—</option>${Object.keys(COUNTRIES).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></div>
+          <div class="field"><label for="lv-country">Country</label><select id="lv-country"><option value="">—</option>${countryOptions('')}</select></div>
           <div class="field"><label for="lv-city">City</label><input id="lv-city" maxlength="80"></div>
         </div>
         <div class="field"><label for="lv-address">Location / address</label><input id="lv-address" maxlength="200" placeholder="Street, area or landmark"></div>

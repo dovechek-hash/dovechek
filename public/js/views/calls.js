@@ -1,11 +1,11 @@
 // Audio/video call UI — WebRTC via /api/calls + WS signalling, polling fallback.
 // Contract rules honoured: queue ICE candidates arriving before the remote
 // description is set; show "connected" ONLY on connectionstatechange === "connected".
-import { api, esc } from '../api.js?v=20261218';
-import { currentUser, friendlyError } from '../auth.js?v=20261218';
-import { onWsMessage, wsSend } from '../ws.js?v=20261218';
-import { toast } from '../app.js?v=20261218';
-import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261218';
+import { api, esc } from '../api.js?v=20261219';
+import { currentUser, friendlyError } from '../auth.js?v=20261219';
+import { onWsMessage, wsSend } from '../ws.js?v=20261219';
+import { toast } from '../app.js?v=20261219';
+import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261219';
 
 let pc = null, localStream = null, pollTimer = null, lastSeq = 0, remoteDescSet = false;
 let queuedCandidates = [];

@@ -1,16 +1,16 @@
 // Report view: submit a report (up to 4 photos as base64), route safety checker,
 // nearby emergency services, and the single-report detail page.
-import { api, COUNTRIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo } from '../api.js?v=20261218';
-import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261218';
-import { toast } from '../app.js?v=20261218';
+import { api, countryOptions, SUGGESTED_CITIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo } from '../api.js?v=20261219';
+import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261219';
+import { toast } from '../app.js?v=20261219';
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 let picker = null, pickerMarker = null;
 
 function destroyPicker() { if (picker) { try { picker.remove(); } catch { /* ignore */ } picker = null; pickerMarker = null; } }
 
-function cityOptions(country) {
-  return (COUNTRIES[country] || []).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+function citySuggestions(country) {
+  return (SUGGESTED_CITIES[country] || []).map(c => `<option value="${esc(c)}"></option>`).join('');
 }
 
 export async function renderReport(el) {
@@ -34,9 +34,10 @@ export async function renderReport(el) {
           <textarea id="r-desc" required maxlength="2000" placeholder="What happened, when, and what should people watch out for?"></textarea></div>
         <div class="field-row">
           <div class="field"><label for="r-country">Country *</label>
-            <select id="r-country"><option value="">Select a country</option>${Object.keys(COUNTRIES).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select></div>
+            <select id="r-country"><option value="">Select a country</option>${countryOptions('')}</select></div>
           <div class="field"><label for="r-city">City *</label>
-            <select id="r-city"><option value="">Select a country first</option></select></div>
+            <input id="r-city" list="r-city-suggestions" maxlength="80" placeholder="Type the city or town" autocomplete="off">
+            <datalist id="r-city-suggestions"></datalist></div>
         </div>
         <div class="field"><label>Location on the map</label>
           <div class="map-wrap"><div id="map-picker"></div></div>
@@ -74,6 +75,7 @@ export async function renderReport(el) {
   const form = el.querySelector('#report-form');
   const countrySel = el.querySelector('#r-country');
   const citySel = el.querySelector('#r-city');
+  const cityList = el.querySelector('#r-city-suggestions');
   const latInput = el.querySelector('#r-lat');
   const lngInput = el.querySelector('#r-lng');
   const addressInput = el.querySelector('#r-address');
@@ -81,7 +83,7 @@ export async function renderReport(el) {
   let photos = []; // base64 data URLs
 
   countrySel.addEventListener('change', async () => {
-    citySel.innerHTML = countrySel.value ? cityOptions(countrySel.value) : '<option value="">Select a country first</option>';
+    cityList.innerHTML = citySuggestions(countrySel.value);
     if (!countrySel.value) { servicesBox.innerHTML = '<p class="muted">Select a country in the report form to see its emergency numbers.</p>'; return; }
     servicesBox.innerHTML = '<p class="muted">Loading emergency numbers…</p>';
     try {
@@ -152,7 +154,7 @@ export async function renderReport(el) {
     if (!isAuthed()) { errBox.textContent = 'Please sign in first to submit a report.'; errBox.classList.remove('hidden'); location.hash = '#/auth'; return; }
     const title = el.querySelector('#r-title').value.trim();
     const description = el.querySelector('#r-desc').value.trim();
-    const country = countrySel.value, city = citySel.value;
+    const country = countrySel.value, city = citySel.value.trim();
     if (!title || !description || !country || !city) {
       errBox.textContent = 'Please fill in the title, description, country and city.'; errBox.classList.remove('hidden'); return;
     }
@@ -230,6 +232,15 @@ export async function renderReportDetail(el, id) {
           <span class="small muted" id="mod-category-status"></span>
         </div>
       </div>` : ''}
+      ${isModPlus() ? `<div id="mod-location-box" style="margin-top:18px">
+        <label for="mod-country-select"><strong>Moderator: correct location</strong></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+          <select id="mod-country-select">${countryOptions(r.country || '')}</select>
+          <input id="mod-city-input" maxlength="80" placeholder="City (blank = whole country)" value="${esc(r.city || '')}" style="max-width:220px">
+          <button class="btn btn-outline btn-sm" type="button" id="mod-location-btn">Change location</button>
+          <span class="small muted" id="mod-location-status"></span>
+        </div>
+      </div>` : ''}
       <div id="msg-box" style="margin-top:12px"></div>
       <div id="confirm-box" style="margin-top:18px"></div>
       <section id="comments-section" style="margin-top:18px">
@@ -271,6 +282,24 @@ export async function renderReportDetail(el, id) {
         status.textContent = friendlyError(err);
         toast(friendlyError(err));
       } finally { modCatBtn.disabled = false; }
+    });
+  }
+  // Moderator/admin only: correct this report's country/city.
+  const modLocBtn = el.querySelector('#mod-location-btn');
+  if (modLocBtn) {
+    modLocBtn.addEventListener('click', async () => {
+      const country = el.querySelector('#mod-country-select').value;
+      const city = el.querySelector('#mod-city-input').value.trim();
+      const status = el.querySelector('#mod-location-status');
+      if (country === r.country && city === (r.city || '')) { status.textContent = 'Already filed there.'; return; }
+      modLocBtn.disabled = true; status.textContent = 'Changing…';
+      try {
+        const data = await api(`/api/reports/${encodeURIComponent(id)}/location`, { method: 'PATCH', body: { country, city } });
+        r.country = data.report?.country || country; r.city = data.report?.city ?? city;
+        status.textContent = 'Location changed to ' + [r.city, r.country].filter(Boolean).join(', ') + '. Refresh to see it on the report.';
+        toast('Location corrected.');
+      } catch (err) { status.textContent = friendlyError(err); toast(friendlyError(err)); }
+      finally { modLocBtn.disabled = false; }
     });
   }
   // Message the author: the way to find and reach other members.

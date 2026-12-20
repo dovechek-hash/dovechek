@@ -1,8 +1,8 @@
 // Profile view: own profile, edit, sign out; links to messages, live and admin.
-import { api, COUNTRIES, esc, timeAgo } from '../api.js?v=20261218';
-import { currentUser, isAuthed, isModPlus, isAdmin, logout, refreshMe, friendlyError } from '../auth.js?v=20261218';
-import { toast } from '../app.js?v=20261218';
-import { navigate } from '../router.js?v=20261218';
+import { api, countryOptions, esc, timeAgo } from '../api.js?v=20261219';
+import { currentUser, isAuthed, isModPlus, isAdmin, logout, refreshMe, friendlyError } from '../auth.js?v=20261219';
+import { toast } from '../app.js?v=20261219';
+import { navigate } from '../router.js?v=20261219';
 
 export async function renderProfile(el) {
   if (!isAuthed()) {
@@ -44,7 +44,7 @@ export async function renderProfile(el) {
         <div class="field"><label for="pf-bio">Bio</label><textarea id="pf-bio" maxlength="300" style="min-height:80px">${esc(u.bio || '')}</textarea></div>
         <div class="field-row">
           <div class="field"><label for="pf-country">Country</label>
-            <select id="pf-country"><option value="">—</option>${Object.keys(COUNTRIES).map(c => `<option value="${esc(c)}" ${u.country === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+            <select id="pf-country"><option value="">—</option>${countryOptions(u.country || '')}</select></div>
           <div class="field"><label for="pf-city">City</label><input id="pf-city" value="${esc(u.city || '')}" maxlength="80" placeholder="Your city"></div>
         </div>
         <button class="btn btn-primary btn-block" type="submit">Save profile</button>

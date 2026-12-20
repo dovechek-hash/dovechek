@@ -2,8 +2,8 @@
 // (category filters), safety news (source + country filters).
 // Layout mirrors the in-Muse Space prototype: live first, then browse,
 // then the feed.
-import { api, COUNTRIES, CATEGORIES, esc, reportCard, emptyReports, timeAgo } from '../api.js?v=20261218';
-import { toast } from '../app.js?v=20261218';
+import { api, PINNED_COUNTRIES, countryOptions, SUGGESTED_CITIES, CATEGORIES, esc, reportCard, emptyReports, timeAgo } from '../api.js?v=20261219';
+import { toast } from '../app.js?v=20261219';
 
 const NEWS_SOURCES_FALLBACK = [
   { name: 'CBC', country: 'Canada' }, { name: 'Global News', country: 'Canada' },
@@ -39,6 +39,8 @@ export async function renderHome(el) {
       <h2>Browse by country</h2>
       <p class="muted">Pick a country, then a city, to see its latest verified reports.</p>
       <div class="country-grid" id="country-grid"></div>
+      <div class="field" style="margin-top:14px;max-width:420px"><label for="browse-country">Or pick any country in the world</label>
+        <select id="browse-country"><option value="">All countries</option>${countryOptions('')}</select></div>
       <div id="city-row" class="hidden" style="margin-top:14px">
         <h3 id="city-title"></h3>
         <div class="city-chips" id="city-chips"></div>
@@ -101,23 +103,31 @@ export async function renderHome(el) {
   // --- Browse by country ---
   const flags = { Canada: '🇨🇦', Nigeria: '🇳🇬', UK: '🇬🇧', US: '🇺🇸' };
   const grid = el.querySelector('#country-grid');
-  grid.innerHTML = Object.keys(COUNTRIES).map(c => `
+  grid.innerHTML = PINNED_COUNTRIES.map(c => `
     <button type="button" class="country-card" data-country="${esc(c)}">
       <span class="flag" aria-hidden="true">${flags[c] || '🌍'}</span>
-      <strong>${esc(c)}</strong><span>${COUNTRIES[c].length} major cities</span>
+      <strong>${esc(c)}</strong><span>${(SUGGESTED_CITIES[c] || []).length} major cities</span>
     </button>`).join('');
 
   let selectedCountry = '';
   let selectedCategory = '';
+  async function browseCountry(country) {
+    selectedCountry = country;
+    const cities = SUGGESTED_CITIES[selectedCountry] || [];
+    el.querySelector('#city-row').classList.toggle('hidden', !selectedCountry || !cities.length);
+    el.querySelector('#city-title').textContent = selectedCountry + ' — choose a city';
+    el.querySelector('#city-chips').innerHTML = cities.map(city =>
+      `<button type="button" class="chip" data-city="${esc(city)}">${esc(city)}</button>`).join('');
+    await loadLatest(selectedCountry, selectedCategory);
+  }
   grid.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-country]');
     if (!btn) return;
-    selectedCountry = btn.dataset.country;
-    el.querySelector('#city-row').classList.remove('hidden');
-    el.querySelector('#city-title').textContent = selectedCountry + ' — choose a city';
-    el.querySelector('#city-chips').innerHTML = COUNTRIES[selectedCountry].map(city =>
-      `<button type="button" class="chip" data-city="${esc(city)}">${esc(city)}</button>`).join('');
-    await loadLatest(selectedCountry, selectedCategory);
+    el.querySelector('#browse-country').value = btn.dataset.country;
+    await browseCountry(btn.dataset.country);
+  });
+  el.querySelector('#browse-country').addEventListener('change', async (e) => {
+    await browseCountry(e.target.value);
   });
   el.querySelector('#city-chips').addEventListener('click', async (e) => {
     const chip = e.target.closest('[data-city]');

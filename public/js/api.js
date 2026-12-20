@@ -3,12 +3,15 @@
 const params = new URLSearchParams(location.search);
 export const API_BASE = params.get('api') || '';
 
-export const COUNTRIES = {
-  Canada: ['Toronto', 'Vancouver', 'Montreal', 'Calgary', 'Ottawa', 'Edmonton', 'Winnipeg', 'Quebec City', 'Halifax', 'Victoria'],
-  Nigeria: ['Lagos', 'Abuja', 'Kano', 'Ibadan', 'Port Harcourt', 'Benin City', 'Enugu', 'Abeokuta', 'Jos', 'Abakaliki'],
-  UK: ['London', 'Manchester', 'Birmingham', 'Leeds', 'Glasgow', 'Liverpool', 'Bristol', 'Edinburgh', 'Sheffield', 'Cardiff'],
-  US: ['New York', 'Los Angeles', 'Chicago', 'Houston', 'Phoenix', 'Philadelphia', 'San Antonio', 'San Diego', 'Dallas', 'Austin'],
-};
+export { PINNED_COUNTRIES, COUNTRY_NAMES, SUGGESTED_CITIES } from './countries.js?v=20261219';
+import { COUNTRY_NAMES } from './countries.js?v=20261219';
+
+// <option> list for a country <select>: pinned countries first, then the
+// rest of the world alphabetically (COUNTRY_NAMES is already in that order).
+export function countryOptions(selected) {
+  return COUNTRY_NAMES.map(c =>
+    `<option value="${esc(c)}"${c === selected ? ' selected' : ''}>${esc(c)}</option>`).join('');
+}
 
 export const CATEGORIES = ['crime', 'war', 'accident', 'flooding', 'fire', 'scam', 'road', 'health', 'other'];
 export const SEVERITIES = ['low', 'medium', 'high', 'critical'];

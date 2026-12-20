@@ -1,8 +1,8 @@
 // Admin / moderation UI: verify reports, flag queue, role grants, restrict
 // accounts with a reason, moderation action log. Moderator+ only.
-import { api, esc, timeAgo } from '../api.js?v=20261218';
-import { currentUser, isAuthed, isModPlus, isAdmin, friendlyError } from '../auth.js?v=20261218';
-import { toast } from '../app.js?v=20261218';
+import { api, esc, timeAgo } from '../api.js?v=20261219';
+import { currentUser, isAuthed, isModPlus, isAdmin, friendlyError } from '../auth.js?v=20261219';
+import { toast } from '../app.js?v=20261219';
 
 // In-page replacement for window.prompt(): native prompts are auto-dismissed
 // by some browsers/automation, which silently cancelled moderation actions.
@@ -53,9 +53,29 @@ export async function renderAdmin(el) {
         <button type="button" data-panel="log">Action log</button>
       </div>
     </div>
+    <div class="card" style="margin-bottom:16px">
+      <h3 style="margin-top:0">Fix DOVECHEK News locations</h3>
+      <p class="muted small">Older DOVECHEK News updates were filed under desk cities (Toronto, London, Kano…) because the report form only offered four countries. One tap corrects each one to the story's real country and city. Community reports are never touched, and tapping again is safe — already-correct reports are skipped.</p>
+      <button class="btn btn-navy btn-sm" type="button" id="location-backfill-btn">Correct news locations</button>
+      <p class="small" id="location-backfill-result" style="margin:10px 0 0"></p>
+    </div>
     <div id="admin-panel"><p class="muted">Loading…</p></div>`;
 
   const panel = el.querySelector('#admin-panel');
+  el.querySelector('#location-backfill-btn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const out = el.querySelector('#location-backfill-result');
+    btn.disabled = true; btn.textContent = 'Correcting…'; out.textContent = '';
+    try {
+      const data = await api('/api/admin/location-backfill', { method: 'POST', body: {} });
+      out.textContent = data.corrected
+        ? `Done — ${data.corrected} DOVECHEK News update(s) corrected to their real country/city. ${data.alreadyCorrect} were already correct.`
+        : `Nothing to correct — all ${data.alreadyCorrect} listed updates already show their real country/city.`;
+      toast('News locations checked.');
+    } catch (err) {
+      out.textContent = 'Could not run the correction: ' + friendlyError(err);
+    } finally { btn.disabled = false; btn.textContent = 'Correct news locations'; }
+  });
   let currentPanel = 'review';
 
   el.querySelectorAll('[data-panel]').forEach(btn => btn.addEventListener('click', () => {

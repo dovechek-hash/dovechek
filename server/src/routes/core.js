@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { db, rowToReport, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration } = require('../db');
 const { requireAuth, requireRole, requireNotRestricted, lookupUserByToken } = require('../auth');
 const { emergencyFor, CITIES } = require('../services-data');
+const { COUNTRY_NAMES, normalizeCountry, normalizeCity } = require('../countries');
 const router = express.Router();
 
 const CATEGORIES = ['crime', 'war', 'accident', 'flooding', 'fire', 'scam', 'road', 'health', 'other'];
@@ -30,11 +31,15 @@ router.get('/users/me', requireAuth, (req, res) => res.json({ user: ownUser(req.
 router.patch('/users/me', requireAuth, (req, res) => {
   // Real name is NOT editable by the user (accountability for whistleblower reports).
   const { bio, country, city } = req.body || {};
+  const normCountry = country === undefined ? undefined : normalizeCountry(country);
+  if (normCountry === null) return res.status(400).json({ error: 'invalid_country', detail: 'Please choose a country from the list.' });
+  const normCity = city === undefined ? undefined : normalizeCity(city);
+  if (normCity === null) return res.status(400).json({ error: 'invalid_city', detail: 'City must be 80 characters or fewer.' });
   const u = req.user;
   db.prepare('UPDATE users SET bio=?, country=?, city=? WHERE id=?').run(
     bio !== undefined ? String(bio) : (u.bio || ''),
-    country !== undefined ? String(country) : (u.country || ''),
-    city !== undefined ? String(city) : (u.city || ''), u.id);
+    normCountry !== undefined ? normCountry : (u.country || ''),
+    normCity !== undefined ? normCity : (u.city || ''), u.id);
   res.json({ user: ownUser(db.prepare('SELECT * FROM users WHERE id=?').get(u.id)) });
 });
 // Change the public username. Real name (private) is checked against, but never returned.
@@ -52,7 +57,7 @@ router.get('/users/:id', requireAuth, (req, res) => {
 });
 
 // --- Countries ---
-router.get('/countries', (req, res) => res.json({ countries: Object.keys(CITIES).map(c => ({ name: c, cities: CITIES[c] })) }));
+router.get('/countries', (req, res) => res.json({ countries: COUNTRY_NAMES.map(c => ({ name: c, cities: CITIES[c] || [] })) }));
 
 // --- Reports ---
 router.post('/reports', requireAuth, requireNotRestricted, (req, res) => {
@@ -60,13 +65,17 @@ router.post('/reports', requireAuth, requireNotRestricted, (req, res) => {
   if (!title || !category) return res.status(400).json({ error: 'missing_fields', detail: 'title and category are required' });
   if (!CATEGORIES.includes(category)) return res.status(400).json({ error: 'invalid_category' });
   if (severity && !SEVERITIES.includes(severity)) return res.status(400).json({ error: 'invalid_severity' });
+  const normCountry = normalizeCountry(country);
+  if (normCountry === null) return res.status(400).json({ error: 'invalid_country', detail: 'Please choose a country from the list.' });
+  const normCity = normalizeCity(city);
+  if (normCity === null) return res.status(400).json({ error: 'invalid_city', detail: 'City must be 80 characters or fewer.' });
   const ph = validatePhotos(photos);
   if (ph === null) return res.status(400).json({ error: 'invalid_photos', detail: 'Up to 4 photos, each a data URL under ~2 MB' });
   const loc = location || {};
   const id = crypto.randomUUID(), now = new Date().toISOString();
   db.prepare(`INSERT INTO reports (id,author_id,title,category,description,country,city,lat,lng,address,severity,verification,photos,created_at,updated_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.user.id, String(title).trim(), category, String(description || ''),
-    String(country || ''), String(city || ''), loc.lat ?? null, loc.lng ?? null, loc.address || '',
+    normCountry, normCity, loc.lat ?? null, loc.lng ?? null, loc.address || '',
     severity || 'medium', 'pending', JSON.stringify(ph), now, now);
   const report = rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(id));
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_created', report });
@@ -78,7 +87,7 @@ router.get('/reports', (req, res) => {
   const limit = Math.min(Math.max(parseInt(req.query.limit || '20', 10) || 20, 1), 100);
   const offset = Math.max(parseInt(req.query.offset || '0', 10) || 0, 0);
   const where = [], params = [];
-  if (country) { where.push('country=?'); params.push(country); }
+  if (country) { where.push('LOWER(country)=LOWER(?)'); params.push(normalizeCountry(country) || country); }
   if (category) { where.push('category=?'); params.push(category); }
   if (status) { if (!STATUSES.includes(status)) return res.status(400).json({ error: 'invalid_status' }); where.push('verification=?'); params.push(status); }
   if (q) { where.push('(title LIKE ? OR description LIKE ? OR city LIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
@@ -181,6 +190,23 @@ router.patch('/reports/:id/category', requireAuth, requireRole('moderator', 'adm
   db.prepare('UPDATE reports SET category=?, updated_at=? WHERE id=?').run(category, now, r.id);
   logModeration(req.user.id, 'recategorize', 'report', r.id, `${r.category} -> ${category}`);
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_recategorized', reportId: r.id, category });
+  res.json({ report: rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(r.id)) });
+});
+
+// Moderators/admins can correct a report's country/city (e.g. news updates
+// filed under a desk city before every country was offered).
+router.patch('/reports/:id/location', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
+  const r = db.prepare('SELECT * FROM reports WHERE id=?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: 'not_found' });
+  const { country, city } = req.body || {};
+  const normCountry = normalizeCountry(country);
+  if (!normCountry) return res.status(400).json({ error: 'invalid_country', detail: 'Please choose a country from the list.' });
+  const normCity = normalizeCity(city);
+  if (normCity === null) return res.status(400).json({ error: 'invalid_city', detail: 'City must be 80 characters or fewer.' });
+  const now = new Date().toISOString();
+  db.prepare('UPDATE reports SET country=?, city=?, updated_at=? WHERE id=?').run(normCountry, normCity, now, r.id);
+  logModeration(req.user.id, 'relocate', 'report', r.id, `${r.city || ''}, ${r.country || ''} -> ${normCity || '(whole country)'}, ${normCountry}`);
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_relocated', reportId: r.id, country: normCountry, city: normCity });
   res.json({ report: rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(r.id)) });
 });
 

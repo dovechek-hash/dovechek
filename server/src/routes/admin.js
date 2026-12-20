@@ -2,6 +2,7 @@
 const express = require('express');
 const { db, publicUser, logModeration } = require('../db');
 const { requireAuth, requireRole } = require('../auth');
+const { LOCATION_BACKFILL } = require('../location-backfill');
 const router = express.Router();
 
 // Alerts (server-generated only — no client-created alerts endpoint exists)
@@ -93,6 +94,30 @@ router.post('/admin/live-flags/:id/resolve', requireAuth, requireRole('moderator
 router.get('/admin/log', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
   const rows = db.prepare('SELECT * FROM moderation_log ORDER BY created_at DESC LIMIT 200').all();
   res.json({ log: rows.map(l => ({ id: l.id, actorId: l.actor_id, action: l.action, targetType: l.target_type, targetId: l.target_id, reason: l.reason, createdAt: l.created_at })) });
+});
+
+// One-tap location backfill (Dec 19, 2026): corrects DOVECHEK News updates
+// filed under desk cities before every country was offered. Only reports
+// authored by @dovecheknews are touched, only where the filed location
+// differs from the prepared true location — idempotent, safe to re-run.
+router.post('/admin/location-backfill', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
+  let corrected = 0, alreadyCorrect = 0, notFound = 0;
+  const now = new Date().toISOString();
+  const get = db.prepare(`SELECT r.id, r.country, r.city FROM reports r
+    JOIN users u ON u.id = r.author_id
+    WHERE r.id = ? AND LOWER(u.username) = 'dovecheknews'`);
+  const upd = db.prepare('UPDATE reports SET country=?, city=?, updated_at=? WHERE id=?');
+  for (const entry of LOCATION_BACKFILL) {
+    const r = get.get(entry.id);
+    if (!r) { notFound++; continue; }
+    if (r.country === entry.country && (r.city || '') === entry.city) { alreadyCorrect++; continue; }
+    upd.run(entry.country, entry.city, now, r.id);
+    logModeration(req.user.id, 'relocate', 'report', r.id,
+      `${r.city || ''}, ${r.country || ''} -> ${entry.city || '(whole country)'}, ${entry.country} (all-countries backfill)`);
+    corrected++;
+  }
+  if (corrected && global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'reports_relocated', corrected });
+  res.json({ ok: true, corrected, alreadyCorrect, notFound, total: LOCATION_BACKFILL.length });
 });
 
 module.exports = router;

@@ -5,6 +5,7 @@ const { db, usernameFor } = require('../db');
 const { requireAuth, requireNotRestricted } = require('../auth');
 const { fetchNews, archiveNews } = require('../news');
 const { CITIES } = require('../services-data');
+const { COUNTRY_NAMES, normalizeCountry, normalizeCity } = require('../countries');
 const { readArticle } = require('../reader');
 const { getOutbox } = require('../email');
 const router = express.Router();
@@ -20,11 +21,15 @@ router.get('/config', (req, res) => {
 router.post('/live', requireAuth, requireNotRestricted, (req, res) => {
   const { title, description, location, country, city } = req.body || {};
   if (!title) return res.status(400).json({ error: 'missing_fields', detail: 'title is required' });
+  const normCountry = normalizeCountry(country);
+  if (normCountry === null) return res.status(400).json({ error: 'invalid_country', detail: 'Please choose a country from the list.' });
+  const normCity = normalizeCity(city);
+  if (normCity === null) return res.status(400).json({ error: 'invalid_city', detail: 'City must be 80 characters or fewer.' });
   const loc = location || {};
   const id = crypto.randomUUID(), now = new Date().toISOString();
   db.prepare(`INSERT INTO live_threads (id,author_id,title,description,lat,lng,address,country,city,status,created_at,updated_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.user.id, String(title).trim(), String(description || ''),
-    loc.lat ?? null, loc.lng ?? null, loc.address || '', String(country || ''), String(city || ''), 'active', now, now);
+    loc.lat ?? null, loc.lng ?? null, loc.address || '', normCountry, normCity, 'active', now, now);
   const stream = threadView(db.prepare('SELECT * FROM live_threads WHERE id=?').get(id));
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'live_created', stream });
   res.status(201).json({ stream });
@@ -162,20 +167,22 @@ const SAFETY_SELECT = `SELECT r.id, r.title, r.category, r.description, r.countr
     (SELECT COUNT(*) FROM report_comments m WHERE m.report_id = r.id) AS comment_count
   FROM reports r LEFT JOIN users u ON u.id = r.author_id`;
 router.get('/safety-check', async (req, res) => {
-  const country = String(req.query.country || '').trim().slice(0, 80);
+  const country = normalizeCountry(String(req.query.country || '').slice(0, 80)) || String(req.query.country || '').trim().slice(0, 80);
   const city = String(req.query.city || '').trim().slice(0, 80);
-  // Covered places: the report form's countries/cities, plus any place that
-  // actually has verified reports (e.g. fallback cities on news updates).
+  // Covered places: every country in the world (pinned first), with city
+  // suggestions from the pinned countries plus any city that actually has
+  // verified reports. City itself is free-text on the page.
   const placesMap = new Map();
-  for (const [name, cities] of Object.entries(CITIES)) placesMap.set(name, new Set(cities));
+  for (const name of COUNTRY_NAMES) placesMap.set(name, new Set(CITIES[name] || []));
   for (const row of db.prepare(`SELECT DISTINCT country, city FROM reports
       WHERE verification='verified' AND TRIM(country) <> ''`).all()) {
     if (!placesMap.has(row.country)) placesMap.set(row.country, new Set());
     if (row.city && String(row.city).trim()) placesMap.get(row.country).add(row.city);
   }
+  const order = new Map(COUNTRY_NAMES.map((c, i) => [c, i]));
   const places = [...placesMap.entries()]
     .map(([name, cities]) => ({ name, cities: [...cities].sort((a, b) => a.localeCompare(b)) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => (order.get(a.name) ?? 999) - (order.get(b.name) ?? 999) || a.name.localeCompare(b.name));
   // Latest verified reports for the place (city-exact when a city is chosen).
   const where = [`r.verification='verified'`], params = [];
   if (country) { where.push('LOWER(r.country)=LOWER(?)'); params.push(country); }

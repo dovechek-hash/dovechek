@@ -2,8 +2,8 @@
 // (category filters), safety news (source + country filters).
 // Layout mirrors the in-Muse Space prototype: live first, then browse,
 // then the feed.
-import { api, PINNED_COUNTRIES, countryOptions, SUGGESTED_CITIES, CATEGORIES, esc, reportCard, emptyReports, timeAgo } from '../api.js?v=20261220';
-import { toast } from '../app.js?v=20261220';
+import { api, PINNED_COUNTRIES, countryOptions, SUGGESTED_CITIES, CATEGORIES, esc, reportCard, emptyReports, timeAgo } from '../api.js?v=20261221';
+import { toast } from '../app.js?v=20261221';
 
 const NEWS_SOURCES_FALLBACK = [
   { name: 'CBC', country: 'Canada' }, { name: 'Global News', country: 'Canada' },
@@ -206,7 +206,7 @@ export async function renderHome(el) {
         ? articles.map(a => {
             const readHref = '#/news/read?url=' + encodeURIComponent(a.url);
             const img = a.imageUrl ? `<a href="${readHref}"><img class="news-card-img" src="${esc(a.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>` : '';
-            return `<article class="news-card">${img}<div class="news-card-body"><a class="news-card-title" href="${readHref}">${esc(a.title)}</a><div class="news-source">${esc(a.source || '')}${a.publishedAt ? ' · ' + new Date(a.publishedAt).toLocaleDateString() : ''} · <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Open original ↗</a></div></div></article>`;
+            return `<article class="news-card">${img}<div class="news-card-body"><a class="news-card-title" href="${readHref}">${esc(a.title)}</a><div class="news-source">${esc(a.source || '')}${a.publishedAt ? ' · ' + new Date(a.publishedAt).toLocaleDateString() : ''} · <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Open original ↗</a> · <a href="${readHref}">${a.commentCount || 0} comments</a></div></div></article>`;
           }).join('')
         : `<p class="muted" style="margin:0">No safety news available right now. Please check back later.</p>`;
       renderNewsChips(data.sources);

@@ -1,7 +1,7 @@
 // Alerts view: list from /api/alerts, mark read.
-import { api, esc, timeAgo } from '../api.js?v=20261220';
-import { isAuthed, friendlyError } from '../auth.js?v=20261220';
-import { toast } from '../app.js?v=20261220';
+import { api, esc, timeAgo } from '../api.js?v=20261221';
+import { isAuthed, friendlyError } from '../auth.js?v=20261221';
+import { toast } from '../app.js?v=20261221';
 
 export async function renderAlerts(el) {
   if (!isAuthed()) {

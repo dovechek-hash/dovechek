@@ -1,7 +1,7 @@
 // Archive view: every verified DOVECHEK update and every stored agency
 // story, searchable by word/place and filterable by category (DOVECHEK tab)
 // or publisher (Agency tab). Public — no login needed.
-import { api, CATEGORIES, esc, reportCard } from '../api.js?v=20261220';
+import { api, CATEGORIES, esc, reportCard } from '../api.js?v=20261221';
 
 const PAGE = 20;
 const NEWS_SOURCES_FALLBACK = ['CBC', 'Global News', 'BBC', 'Premium Times', 'Vanguard', 'Channels TV', 'NPR'];
@@ -60,7 +60,7 @@ export async function renderArchive(el) {
     const readHref = '#/news/read?url=' + encodeURIComponent(a.url);
     const img = a.imageUrl ? `<a href="${readHref}"><img class="news-card-img" src="${esc(a.imageUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>` : '';
     const date = a.publishedAt ? new Date(a.publishedAt).toLocaleDateString() : '';
-    return `<article class="news-card">${img}<div class="news-card-body"><a class="news-card-title" href="${readHref}">${esc(a.title)}</a><div class="news-source">${esc(a.source || '')}${date ? ' · ' + esc(date) : ''} · <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Open original ↗</a></div></div></article>`;
+    return `<article class="news-card">${img}<div class="news-card-body"><a class="news-card-title" href="${readHref}">${esc(a.title)}</a><div class="news-source">${esc(a.source || '')}${date ? ' · ' + esc(date) : ''} · <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Open original ↗</a> · <a href="${readHref}">${a.commentCount || 0} comments</a></div></div></article>`;
   }
   function updateChrome() {
     const s = state[tab];

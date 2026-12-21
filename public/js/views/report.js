@@ -1,8 +1,8 @@
 // Report view: submit a report (up to 4 photos as base64), route safety checker,
 // nearby emergency services, and the single-report detail page.
-import { api, countryOptions, SUGGESTED_CITIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo, resizeImageDataUrl, makeThumbnail } from '../api.js?v=20261220';
-import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261220';
-import { toast } from '../app.js?v=20261220';
+import { api, countryOptions, SUGGESTED_CITIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo, resizeImageDataUrl, makeThumbnail } from '../api.js?v=20261221';
+import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261221';
+import { toast } from '../app.js?v=20261221';
 
 const MAX_PHOTO_BYTES = 12 * 1024 * 1024; // originals are shrunk to ~1600px before upload; server cap stays ~2 MB each
 let picker = null, pickerMarker = null;
@@ -218,7 +218,7 @@ export async function renderReportDetail(el, id) {
   }
   const loc = [r.city, r.country].filter(Boolean).join(', ');
   el.innerHTML = `
-    <a href="#/map">&larr; Back to the Safety Map</a>
+    <a href="#/home" id="report-back-link">&larr; Back</a>
     <div class="card" style="margin-top:12px">
       <h1>${esc(r.title)}</h1>
       <div class="report-meta">${loc ? esc(loc) + ' · ' : ''}${fmtDate(r.createdAt)}</div>
@@ -256,6 +256,12 @@ export async function renderReportDetail(el, id) {
         <div id="comment-composer" style="margin-top:12px"></div>
       </section>
     </div>`;
+  const backLink = el.querySelector('#report-back-link');
+  if (backLink) backLink.addEventListener('click', (e) => {
+    // Return to wherever the reader came from (home feed, map, archive);
+    // only fall back to home when there is no in-app history.
+    if (window.history.length > 1) { e.preventDefault(); window.history.back(); }
+  });
   const flagBtn = el.querySelector('#flag-btn');
   if (flagBtn) {
     flagBtn.addEventListener('click', async () => {

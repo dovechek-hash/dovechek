@@ -1,7 +1,7 @@
 'use strict';
 const express = require('express');
 const crypto = require('crypto');
-const { db, usernameFor } = require('../db');
+const { db, usernameFor, logModeration } = require('../db');
 const { requireAuth, requireNotRestricted } = require('../auth');
 const { fetchNews, archiveNews } = require('../news');
 const { CITIES } = require('../services-data');
@@ -121,6 +121,53 @@ router.delete('/live/:threadId/comments/:commentId', requireAuth, (req, res) => 
   db.prepare('DELETE FROM live_comments WHERE id=?').run(c.id);
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'live_comment_deleted', threadId: t.id, commentId: c.id });
   res.json({ ok: true });
+});
+
+// --- Safety-news comments (agency articles, keyed by stored article URL) ---
+function newsCommentView(c) {
+  return { id: c.id, articleUrl: c.article_url, authorId: c.author_id,
+    authorUsername: usernameFor(c.author_id), text: c.text, createdAt: c.created_at };
+}
+function storedArticle(url) {
+  const u = String(url || '').trim();
+  if (!u || u.length > 2000) return null;
+  return db.prepare('SELECT url, source, title FROM news_articles WHERE url=?').get(u) || null;
+}
+router.get('/news/comments', (req, res) => {
+  const a = storedArticle(req.query.url);
+  if (!a) return res.status(404).json({ error: 'not_found', detail: 'Story not found.' });
+  const rows = db.prepare('SELECT * FROM news_comments WHERE article_url=? ORDER BY created_at ASC LIMIT 200').all(a.url);
+  res.json({ comments: rows.map(newsCommentView), commentCount: rows.length });
+});
+router.post('/news/comments', requireAuth, requireNotRestricted, (req, res) => {
+  const a = storedArticle((req.body || {}).url);
+  if (!a) return res.status(404).json({ error: 'not_found', detail: 'Story not found.' });
+  const text = String((req.body || {}).text || '');
+  if (!text.trim()) return res.status(400).json({ error: 'missing_fields', detail: 'text is required' });
+  if (text.length > 1000) return res.status(400).json({ error: 'comment_too_long', detail: 'Comments are limited to 1000 characters' });
+  const id = crypto.randomUUID(), now = new Date().toISOString();
+  db.prepare('INSERT INTO news_comments (id,article_url,author_id,text,created_at) VALUES (?,?,?,?,?)')
+    .run(id, a.url, req.user.id, text, now);
+  res.status(201).json({ comment: newsCommentView(db.prepare('SELECT * FROM news_comments WHERE id=?').get(id)) });
+});
+router.delete('/news/comments/:commentId', requireAuth, (req, res) => {
+  const c = db.prepare('SELECT * FROM news_comments WHERE id=?').get(req.params.commentId);
+  if (!c) return res.status(404).json({ error: 'not_found' });
+  const isMod = req.user.role === 'moderator' || req.user.role === 'admin';
+  if (c.author_id !== req.user.id && !isMod) return res.status(403).json({ error: 'forbidden' });
+  db.prepare('DELETE FROM news_comment_flags WHERE comment_id=?').run(c.id);
+  db.prepare('DELETE FROM news_comments WHERE id=?').run(c.id);
+  if (isMod && c.author_id !== req.user.id) logModeration(req.user.id, 'news_comment_delete', 'news_comment', c.id, '');
+  res.json({ ok: true });
+});
+router.post('/news/comments/:commentId/flag', requireAuth, (req, res) => {
+  const c = db.prepare('SELECT * FROM news_comments WHERE id=?').get(req.params.commentId);
+  if (!c) return res.status(404).json({ error: 'not_found' });
+  const info = db.prepare(`INSERT OR IGNORE INTO news_comment_flags
+    (id,comment_id,article_url,user_id,reason,status,created_at) VALUES (?,?,?,?,?,'open',?)`)
+    .run(crypto.randomUUID(), c.id, c.article_url, req.user.id,
+      String((req.body || {}).reason || '').slice(0, 500), new Date().toISOString());
+  res.status(201).json({ ok: true, already: info.changes === 0 });
 });
 
 // News (7 named publishers, server-side RSS; [] on failure — never invent)

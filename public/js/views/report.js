@@ -1,10 +1,10 @@
 // Report view: submit a report (up to 4 photos as base64), route safety checker,
 // nearby emergency services, and the single-report detail page.
-import { api, countryOptions, SUGGESTED_CITIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo } from '../api.js?v=20261219';
-import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261219';
-import { toast } from '../app.js?v=20261219';
+import { api, countryOptions, SUGGESTED_CITIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo, resizeImageDataUrl, makeThumbnail } from '../api.js?v=20261220';
+import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261220';
+import { toast } from '../app.js?v=20261220';
 
-const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+const MAX_PHOTO_BYTES = 12 * 1024 * 1024; // originals are shrunk to ~1600px before upload; server cap stays ~2 MB each
 let picker = null, pickerMarker = null;
 
 function destroyPicker() { if (picker) { try { picker.remove(); } catch { /* ignore */ } picker = null; pickerMarker = null; } }
@@ -48,7 +48,7 @@ export async function renderReport(el) {
           <div class="field"><label for="r-lat">Latitude</label><input id="r-lat" inputmode="decimal" placeholder="e.g. 6.6018"></div>
           <div class="field"><label for="r-lng">Longitude</label><input id="r-lng" inputmode="decimal" placeholder="e.g. 3.3515"></div>
         </div>
-        <div class="field"><label for="r-photos">Photos (up to 4, max 2 MB each)</label>
+        <div class="field"><label for="r-photos">Photos (up to 4 — large photos are shrunk automatically)</label>
           <input id="r-photos" type="file" accept="image/*" multiple>
           <p class="hint">Photos help moderators verify your report. Only share photos you have the right to share — do not include faces of people who have not consented, or graphic content.</p>
           <div class="photo-grid" id="photo-preview"></div></div>
@@ -122,29 +122,35 @@ export async function renderReport(el) {
   }
   initPicker();
 
-  // Photos: preview + size check, stored as base64 data URLs.
+  // Photos: preview, shrink to ~1600px before upload (feed speed), stored
+  // as base64 data URLs. A 480px thumbnail of the first photo is sent too.
   const photoInput = el.querySelector('#r-photos');
   const preview = el.querySelector('#photo-preview');
-  photoInput.addEventListener('change', () => {
+  photoInput.addEventListener('change', async () => {
     const files = [...photoInput.files].slice(0, 4);
     if (photoInput.files.length > 4) toast('Only the first 4 photos will be used.');
     photos = [];
     preview.innerHTML = '';
-    files.forEach((file) => {
-      if (file.size > MAX_PHOTO_BYTES) { toast(`"${file.name}" is over 2 MB and was skipped.`); return; }
-      if (!file.type.startsWith('image/')) { toast(`"${file.name}" is not an image and was skipped.`); return; }
-      const reader = new FileReader();
-      reader.onload = () => {
-        photos.push(reader.result);
-        const idx = photos.length - 1;
-        const div = document.createElement('div');
-        div.className = 'photo-thumb';
-        div.innerHTML = `<img src="${esc(reader.result)}" alt="Photo ${idx + 1}"><button type="button" aria-label="Remove photo ${idx + 1}">&times;</button>`;
-        div.querySelector('button').addEventListener('click', () => { photos.splice(photos.indexOf(reader.result), 1); div.remove(); });
-        preview.appendChild(div);
-      };
-      reader.readAsDataURL(file);
-    });
+    for (const file of files) {
+      if (file.size > MAX_PHOTO_BYTES) { toast(`"${file.name}" is too large and was skipped.`); continue; }
+      if (!file.type.startsWith('image/')) { toast(`"${file.name}" is not an image and was skipped.`); continue; }
+      const original = await new Promise(resolve => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+      });
+      if (!original) continue;
+      let shrunk = await resizeImageDataUrl(original, 1600, 0.82);
+      if (shrunk.length > 2700000) shrunk = await resizeImageDataUrl(original, 1200, 0.7);
+      if (shrunk.length > 2700000) { toast(`"${file.name}" could not be shrunk enough and was skipped.`); continue; }
+      photos.push(shrunk);
+      const div = document.createElement('div');
+      div.className = 'photo-thumb';
+      div.innerHTML = `<img src="${esc(shrunk)}" alt="Photo ${photos.length}"><button type="button" aria-label="Remove photo">&times;</button>`;
+      div.querySelector('button').addEventListener('click', () => { photos.splice(photos.indexOf(shrunk), 1); div.remove(); });
+      preview.appendChild(div);
+    }
   });
 
   form.addEventListener('submit', async (e) => {
@@ -168,6 +174,7 @@ export async function renderReport(el) {
         location: { lat: Number.isFinite(lat) ? lat : null, lng: Number.isFinite(lng) ? lng : null, address: addressInput.value.trim() },
         severity: el.querySelector('#r-severity').value,
         photos,
+        thumbnail: photos.length ? await makeThumbnail(photos[0]) : '',
       } });
       toast('Report submitted — it is pending moderator review.');
       location.hash = '#/report/' + (data.report?.id || '');

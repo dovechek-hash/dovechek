@@ -1,8 +1,8 @@
 // Admin / moderation UI: verify reports, flag queue, role grants, restrict
 // accounts with a reason, moderation action log. Moderator+ only.
-import { api, esc, timeAgo } from '../api.js?v=20261219';
-import { currentUser, isAuthed, isModPlus, isAdmin, friendlyError } from '../auth.js?v=20261219';
-import { toast } from '../app.js?v=20261219';
+import { api, esc, timeAgo, makeThumbnail } from '../api.js?v=20261220';
+import { currentUser, isAuthed, isModPlus, isAdmin, friendlyError } from '../auth.js?v=20261220';
+import { toast } from '../app.js?v=20261220';
 
 // In-page replacement for window.prompt(): native prompts are auto-dismissed
 // by some browsers/automation, which silently cancelled moderation actions.
@@ -59,6 +59,12 @@ export async function renderAdmin(el) {
       <button class="btn btn-navy btn-sm" type="button" id="location-backfill-btn">Correct news locations</button>
       <p class="small" id="location-backfill-result" style="margin:10px 0 0"></p>
     </div>
+    <div class="card" style="margin-bottom:16px">
+      <h3 style="margin-top:0">Speed up the home feed</h3>
+      <p class="muted small">Older reports have no small thumbnail, so their feed cards show no photo and the feed stays heavy. One tap makes a small thumbnail for every older report, right here in your browser. Original photos are never changed, and tapping again is safe — reports that already have a thumbnail are skipped. Keep this page open until it says done.</p>
+      <button class="btn btn-navy btn-sm" type="button" id="thumbnail-backfill-btn">Make feed thumbnails</button>
+      <p class="small" id="thumbnail-backfill-result" style="margin:10px 0 0"></p>
+    </div>
     <div id="admin-panel"><p class="muted">Loading…</p></div>`;
 
   const panel = el.querySelector('#admin-panel');
@@ -75,6 +81,36 @@ export async function renderAdmin(el) {
     } catch (err) {
       out.textContent = 'Could not run the correction: ' + friendlyError(err);
     } finally { btn.disabled = false; btn.textContent = 'Correct news locations'; }
+  });
+  el.querySelector('#thumbnail-backfill-btn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const out = el.querySelector('#thumbnail-backfill-result');
+    btn.disabled = true; btn.textContent = 'Making thumbnails…';
+    let done = 0;
+    try {
+      for (let round = 0; round < 300; round++) {
+        const data = await api('/api/admin/thumbnail-backfill?limit=10');
+        const items = data.items || [];
+        if (!items.length) break;
+        out.textContent = `Working… ${done} done, ${data.remaining} to go. Keep this page open.`;
+        const made = [];
+        for (const item of items) {
+          const thumbnail = await makeThumbnail(item.photo);
+          if (thumbnail && thumbnail.length <= 200000) made.push({ id: item.id, thumbnail });
+        }
+        if (!made.length) break;
+        const res = await api('/api/admin/thumbnail-backfill', { method: 'POST', body: { items: made } });
+        done += res.filled || 0;
+        if (!res.remaining) break;
+        if (!res.filled) break;
+      }
+      out.textContent = done
+        ? `Done — ${done} thumbnail(s) made. The home feed is now light; reload it to see the photos on the cards.`
+        : 'Nothing to do — every report with a photo already has a thumbnail.';
+      toast('Feed thumbnails checked.');
+    } catch (err) {
+      out.textContent = 'Could not finish: ' + friendlyError(err) + ' Tapping the button again safely continues where it stopped.';
+    } finally { btn.disabled = false; btn.textContent = 'Make feed thumbnails'; }
   });
   let currentPanel = 'review';
 
@@ -104,7 +140,7 @@ export async function renderAdmin(el) {
           <div class="report-meta">${esc([r.city, r.country].filter(Boolean).join(', '))} · ${timeAgo(r.createdAt)}${r.author?.username || r.authorUsername ? ' · by @' + esc(r.author?.username || r.authorUsername) : ''}</div>
           <div style="margin-bottom:6px"><span class="tag tag-cat">${esc(r.category)}</span><span class="tag tag-sev-${esc(r.severity)}">${esc(r.severity)}</span></div>
           <p class="report-desc">${esc(r.description || '')}</p>
-          ${Array.isArray(r.photos) && r.photos.length ? `<img src="${esc(r.photos[0])}" alt="Report photo" style="max-height:160px;border-radius:10px">` : ''}
+          ${r.thumbnailUrl ? `<img src="${esc(r.thumbnailUrl)}" alt="Report photo" loading="lazy" style="max-height:160px;border-radius:10px">` : (r.photoCount ? '<p class="small muted">Photo attached — open the report to view it.</p>' : '')}
           <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
             <button class="btn btn-primary btn-sm" type="button" data-verify="verified" data-id="${esc(r.id)}">Verify</button>
             <button class="btn btn-danger btn-sm" type="button" data-verify="rejected" data-id="${esc(r.id)}">Reject</button>

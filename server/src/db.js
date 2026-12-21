@@ -141,6 +141,16 @@ if (!_newsCols.includes('image_url')) {
   db.exec("ALTER TABLE news_articles ADD COLUMN image_url TEXT NOT NULL DEFAULT ''");
 }
 
+// Feed-speed migration (Dec 20, 2026): reports.thumbnail holds one small
+// (~480px JPEG data URL) thumbnail of the first photo, made in the browser
+// at upload time or by the moderation backfill. List endpoints serve only
+// this (via /api/reports/:id/thumbnail); full photos stay on the report
+// page. Originals are never altered. No-op once the column exists.
+const _reportCols = db.prepare('PRAGMA table_info(reports)').all().map(c => c.name);
+if (!_reportCols.includes('thumbnail')) {
+  db.exec("ALTER TABLE reports ADD COLUMN thumbnail TEXT NOT NULL DEFAULT ''");
+}
+
 // Username migration: users.username is the public handle; users.name stays the
 // private real name. Runs on every start; no-op once the column exists.
 const _userCols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
@@ -172,11 +182,35 @@ function rowToReport(r) {
   const author = db.prepare('SELECT username FROM users WHERE id=?').get(r.author_id);
   const commentCount = db.prepare('SELECT COUNT(*) c FROM report_comments WHERE report_id=?').get(r.id).c;
   const confirmCount = db.prepare('SELECT COUNT(*) c FROM report_confirms WHERE report_id=?').get(r.id).c;
-  return { ...r, authorId: r.author_id, authorUsername: author ? (author.username || '') : '',
+  const photos = safeJson(r.photos, []);
+  const { thumbnail, ...rest } = r;
+  return { ...rest, authorId: r.author_id, authorUsername: author ? (author.username || '') : '',
     commentCount, confirmCount, createdAt: r.created_at, updatedAt: r.updated_at,
-    photos: safeJson(r.photos, []),
+    photos, photoCount: photos.length,
+    thumbnailUrl: thumbnail ? `/api/reports/${r.id}/thumbnail` : null,
     location: { lat: r.lat, lng: r.lng, address: r.address || '' } };
 }
+// Light list view (feed speed, Dec 20 2026): same shape minus the full
+// photos. Cards render thumbnailUrl; the report page loads full photos
+// from GET /api/reports/:id. Rows for this view are selected WITHOUT the
+// photos column (photo_count computed in SQL), so heavy data never leaves
+// the database for a list.
+function rowToReportLight(r) {
+  if (!r) return null;
+  const author = db.prepare('SELECT username FROM users WHERE id=?').get(r.author_id);
+  const commentCount = db.prepare('SELECT COUNT(*) c FROM report_comments WHERE report_id=?').get(r.id).c;
+  const confirmCount = db.prepare('SELECT COUNT(*) c FROM report_confirms WHERE report_id=?').get(r.id).c;
+  const { thumbnail, photos, photo_count, ...rest } = r;
+  return { ...rest, authorId: r.author_id, authorUsername: author ? (author.username || '') : '',
+    commentCount, confirmCount, createdAt: r.created_at, updatedAt: r.updated_at,
+    photos: [], photoCount: photo_count || 0,
+    thumbnailUrl: thumbnail ? `/api/reports/${r.id}/thumbnail` : null,
+    location: { lat: r.lat, lng: r.lng, address: r.address || '' } };
+}
+// Columns for list queries: everything except the photos blob.
+const REPORT_LIST_COLUMNS = `id, author_id, title, category, description, country, city,
+  lat, lng, address, severity, verification, thumbnail, created_at, updated_at,
+  COALESCE(json_array_length(photos), 0) AS photo_count`;
 function safeJson(s, fallback) { try { return JSON.parse(s); } catch { return fallback; } }
 // Public identity: the username only — the real name (u.name) is NEVER exposed here.
 function publicUser(u) {
@@ -223,4 +257,4 @@ function logModeration(actorId, action, targetType, targetId, reason = '') {
   db.prepare(`INSERT INTO moderation_log (id,actor_id,action,target_type,target_id,reason,created_at)
     VALUES (?,?,?,?,?,?,?)`).run(randomUUID(), actorId, action, targetType, targetId, reason, new Date().toISOString());
 }
-module.exports = { db, rowToReport, safeJson, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration };
+module.exports = { db, rowToReport, rowToReportLight, REPORT_LIST_COLUMNS, safeJson, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration };

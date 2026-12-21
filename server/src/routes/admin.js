@@ -120,4 +120,41 @@ router.post('/admin/location-backfill', requireAuth, requireRole('moderator', 'a
   res.json({ ok: true, corrected, alreadyCorrect, notFound, total: LOCATION_BACKFILL.length });
 });
 
+// Thumbnail backfill (Dec 20, 2026): existing reports predate thumbnails.
+// The moderation page fetches a small batch of first-photos, shrinks each
+// in the browser (no server image library needed), and posts the results
+// back. Only empty thumbnails are filled — originals untouched, safe to
+// re-run, and new reports already carry a thumbnail from the report form.
+router.get('/admin/thumbnail-backfill', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
+  const limit = Math.min(Math.max(parseInt(req.query.limit || '10', 10) || 10, 1), 25);
+  const remaining = db.prepare(`SELECT COUNT(*) c FROM reports
+    WHERE (thumbnail IS NULL OR thumbnail = '') AND photos IS NOT NULL
+      AND photos <> '[]' AND COALESCE(json_array_length(photos), 0) > 0`).get().c;
+  const rows = db.prepare(`SELECT id, json_extract(photos, '$[0]') AS photo FROM reports
+    WHERE (thumbnail IS NULL OR thumbnail = '') AND photos IS NOT NULL
+      AND photos <> '[]' AND COALESCE(json_array_length(photos), 0) > 0
+    ORDER BY created_at DESC LIMIT ?`).all(limit);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({ remaining, items: rows.filter(r => r.photo).map(r => ({ id: r.id, photo: r.photo })) });
+});
+router.post('/admin/thumbnail-backfill', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
+  const items = (req.body || {}).items;
+  if (!Array.isArray(items) || items.length > 25) return res.status(400).json({ error: 'invalid_items' });
+  const upd = db.prepare(`UPDATE reports SET thumbnail=? WHERE id=?
+    AND (thumbnail IS NULL OR thumbnail = '')`);
+  let filled = 0, skipped = 0;
+  for (const item of items) {
+    const t = item && item.thumbnail;
+    if (!item || typeof item.id !== 'string' || typeof t !== 'string'
+        || !t.startsWith('data:image/') || t.length > 200000) { skipped++; continue; }
+    const info = upd.run(t, item.id);
+    if (info.changes) filled++; else skipped++;
+  }
+  if (filled) logModeration(req.user.id, 'thumbnail_backfill', 'report', '', `${filled} thumbnail(s) filled`);
+  const remaining = db.prepare(`SELECT COUNT(*) c FROM reports
+    WHERE (thumbnail IS NULL OR thumbnail = '') AND photos IS NOT NULL
+      AND photos <> '[]' AND COALESCE(json_array_length(photos), 0) > 0`).get().c;
+  res.json({ ok: true, filled, skipped, remaining });
+});
+
 module.exports = router;

@@ -1,7 +1,7 @@
 'use strict';
 const express = require('express');
 const crypto = require('crypto');
-const { db, rowToReport, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration } = require('../db');
+const { db, rowToReport, rowToReportLight, REPORT_LIST_COLUMNS, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration } = require('../db');
 const { requireAuth, requireRole, requireNotRestricted, lookupUserByToken } = require('../auth');
 const { emergencyFor, CITIES } = require('../services-data');
 const { COUNTRY_NAMES, normalizeCountry, normalizeCity } = require('../countries');
@@ -24,6 +24,30 @@ function validatePhotos(photos) {
     if (p.length > 2800000) return null; // ~2 MB binary
   }
   return photos;
+}
+// Thumbnail made in the browser (~480px JPEG). Optional; capped small so a
+// list can never get heavy again. Returns '' when absent, null when invalid.
+function validateThumbnail(thumbnail) {
+  if (thumbnail === undefined || thumbnail === null || thumbnail === '') return '';
+  if (typeof thumbnail !== 'string' || !thumbnail.startsWith('data:image/')) return null;
+  if (thumbnail.length > 200000) return null; // ~150 KB binary, generous for 480px
+  return thumbnail;
+}
+// Public list caching: verified-only lists are identical for everyone, so
+// they may cache briefly and revalidate with an ETag. Anything that could
+// include pending/rejected reports is never publicly cached.
+function sendList(req, res, payload, publicCache) {
+  const body = JSON.stringify(payload);
+  if (publicCache) {
+    const etag = '"' + crypto.createHash('sha1').update(body).digest('hex') + '"';
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    if (req.headers['if-none-match'] === etag) return res.status(304).end();
+  } else {
+    res.setHeader('Cache-Control', 'private, no-store');
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  return res.send(body);
 }
 
 // --- Users ---
@@ -61,7 +85,7 @@ router.get('/countries', (req, res) => res.json({ countries: COUNTRY_NAMES.map(c
 
 // --- Reports ---
 router.post('/reports', requireAuth, requireNotRestricted, (req, res) => {
-  const { title, category, description, country, city, location, severity, photos } = req.body || {};
+  const { title, category, description, country, city, location, severity, photos, thumbnail } = req.body || {};
   if (!title || !category) return res.status(400).json({ error: 'missing_fields', detail: 'title and category are required' });
   if (!CATEGORIES.includes(category)) return res.status(400).json({ error: 'invalid_category' });
   if (severity && !SEVERITIES.includes(severity)) return res.status(400).json({ error: 'invalid_severity' });
@@ -71,14 +95,16 @@ router.post('/reports', requireAuth, requireNotRestricted, (req, res) => {
   if (normCity === null) return res.status(400).json({ error: 'invalid_city', detail: 'City must be 80 characters or fewer.' });
   const ph = validatePhotos(photos);
   if (ph === null) return res.status(400).json({ error: 'invalid_photos', detail: 'Up to 4 photos, each a data URL under ~2 MB' });
+  const thumb = validateThumbnail(thumbnail);
+  if (thumb === null) return res.status(400).json({ error: 'invalid_thumbnail', detail: 'Thumbnail must be a small image data URL' });
   const loc = location || {};
   const id = crypto.randomUUID(), now = new Date().toISOString();
-  db.prepare(`INSERT INTO reports (id,author_id,title,category,description,country,city,lat,lng,address,severity,verification,photos,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.user.id, String(title).trim(), category, String(description || ''),
+  db.prepare(`INSERT INTO reports (id,author_id,title,category,description,country,city,lat,lng,address,severity,verification,photos,thumbnail,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.user.id, String(title).trim(), category, String(description || ''),
     normCountry, normCity, loc.lat ?? null, loc.lng ?? null, loc.address || '',
-    severity || 'medium', 'pending', JSON.stringify(ph), now, now);
+    severity || 'medium', 'pending', JSON.stringify(ph), ph.length ? thumb : '', now, now);
   const report = rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(id));
-  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_created', report });
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_created', report: { ...report, photos: [] } });
   res.status(201).json({ report });
 });
 
@@ -93,17 +119,37 @@ router.get('/reports', (req, res) => {
   if (q) { where.push('(title LIKE ? OR description LIKE ? OR city LIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const total = db.prepare(`SELECT COUNT(*) c FROM reports ${w}`).get(...params).c;
-  const rows = db.prepare(`SELECT * FROM reports ${w} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...params, limit, offset);
-  res.json({ reports: rows.map(rowToReport), total });
+  const rows = db.prepare(`SELECT ${REPORT_LIST_COLUMNS} FROM reports ${w} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...params, limit, offset);
+  // Only a verified-only list is public-cacheable; no-status/pending lists
+  // (moderation queue, profile) must never sit in a shared cache.
+  sendList(req, res, { reports: rows.map(rowToReportLight), total }, status === 'verified');
 });
 
 router.get('/reports/nearby', (req, res) => {
   const lat = parseFloat(req.query.lat), lng = parseFloat(req.query.lng);
   const radiusKm = parseFloat(req.query.radiusKm || '10');
   if (Number.isNaN(lat) || Number.isNaN(lng)) return res.status(400).json({ error: 'missing_location', detail: 'lat and lng are required' });
-  const rows = db.prepare('SELECT * FROM reports WHERE lat IS NOT NULL AND lng IS NOT NULL ORDER BY created_at DESC LIMIT 500').all();
-  const reports = rows.map(rowToReport).filter(r => haversineKm(lat, lng, r.location.lat, r.location.lng) <= radiusKm);
+  const rows = db.prepare(`SELECT ${REPORT_LIST_COLUMNS} FROM reports WHERE lat IS NOT NULL AND lng IS NOT NULL ORDER BY created_at DESC LIMIT 500`).all();
+  const reports = rows.map(rowToReportLight).filter(r => haversineKm(lat, lng, r.location.lat, r.location.lng) <= radiusKm);
+  res.setHeader('Cache-Control', 'private, no-store');
   res.json({ reports });
+});
+
+// One small thumbnail image per report, cacheable by the browser so repeat
+// feed visits download no image data at all. Thumbnails only ever fill in
+// (never replaced), so a day-long cache is safe.
+router.get('/reports/:id/thumbnail', (req, res) => {
+  const r = db.prepare('SELECT thumbnail FROM reports WHERE id=?').get(req.params.id);
+  const m = r && /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i.exec(r.thumbnail || '');
+  if (!m) return res.status(404).json({ error: 'not_found' });
+  const buf = Buffer.from(m[2], 'base64');
+  const etag = '"' + crypto.createHash('sha1').update(buf).digest('hex') + '"';
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  if (req.headers['if-none-match'] === etag) return res.status(304).end();
+  res.setHeader('Content-Type', m[1].toLowerCase());
+  res.setHeader('Content-Length', buf.length);
+  res.send(buf);
 });
 
 router.get('/reports/:id', (req, res) => {
@@ -241,12 +287,13 @@ router.get('/route-safety', (req, res) => {
   const buf = 0.15;
   const minLat = Math.min(fromLat, toLat) - buf, maxLat = Math.max(fromLat, toLat) + buf;
   const minLng = Math.min(fromLng, toLng) - buf, maxLng = Math.max(fromLng, toLng) + buf;
-  const rows = db.prepare(`SELECT * FROM reports WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+  const rows = db.prepare(`SELECT ${REPORT_LIST_COLUMNS} FROM reports WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
     ORDER BY created_at DESC LIMIT 200`).all(minLat, maxLat, minLng, maxLng);
-  const reports = rows.map(rowToReport);
+  const reports = rows.map(rowToReportLight);
   const bySeverity = {}; for (const r of reports) bySeverity[r.severity] = (bySeverity[r.severity] || 0) + 1;
   const summary = { total: reports.length, bySeverity,
     level: reports.some(r => r.severity === 'critical') ? 'critical' : reports.some(r => r.severity === 'high') ? 'high' : reports.length ? 'moderate' : 'clear' };
+  res.setHeader('Cache-Control', 'private, no-store');
   res.json({ reports, summary });
 });
 

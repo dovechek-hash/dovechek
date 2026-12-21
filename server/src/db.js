@@ -107,6 +107,16 @@ CREATE TABLE IF NOT EXISTS news_article_bodies (
   url TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', byline TEXT NOT NULL DEFAULT '',
   content_html TEXT NOT NULL, image_url TEXT NOT NULL DEFAULT '', fetched_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS news_comments (
+  id TEXT PRIMARY KEY, article_url TEXT NOT NULL REFERENCES news_articles(url),
+  author_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS news_comment_flags (
+  id TEXT PRIMARY KEY, comment_id TEXT NOT NULL REFERENCES news_comments(id),
+  article_url TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id),
+  reason TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL, resolved_by TEXT, resolved_at TEXT
+);
 CREATE TABLE IF NOT EXISTS report_comments (
   id TEXT PRIMARY KEY, report_id TEXT NOT NULL REFERENCES reports(id),
   author_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at TEXT NOT NULL
@@ -125,6 +135,9 @@ CREATE INDEX IF NOT EXISTS idx_signals_call ON call_signals(call_id, id);
 CREATE INDEX IF NOT EXISTS idx_news_source ON news_articles(source, fetched_at DESC);
 CREATE INDEX IF NOT EXISTS idx_live_flags_status ON live_comment_flags(status, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_live_flags_unique ON live_comment_flags(comment_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_news_comments_url ON news_comments(article_url, created_at);
+CREATE INDEX IF NOT EXISTS idx_news_flags_status ON news_comment_flags(status, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_news_flags_unique ON news_comment_flags(comment_id, user_id);
 `);
 
 // News reader migration: news_articles.rss_content holds the feed's full

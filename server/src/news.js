@@ -202,11 +202,11 @@ async function fetchNews(country, sourceName) {
   let rows = [];
   if (names.length) {
     const ph = names.map(() => '?').join(',');
-    rows = db.prepare(`SELECT url, source, title, published_at, image_url FROM news_articles
+    rows = db.prepare(`SELECT url, source, title, published_at, image_url, (SELECT COUNT(*) FROM news_comments nc WHERE nc.article_url=news_articles.url) AS comment_count FROM news_articles
       WHERE source IN (${ph}) ORDER BY COALESCE(published_at, fetched_at) DESC LIMIT ?`).all(...names, LIMIT);
   }
   return {
-    articles: rows.map(r => ({ title: r.title, url: r.url, source: r.source, publishedAt: r.published_at || null, imageUrl: r.image_url || '' })),
+    articles: rows.map(r => ({ title: r.title, url: r.url, source: r.source, publishedAt: r.published_at || null, imageUrl: r.image_url || '', commentCount: r.comment_count || 0 })),
     sources: SOURCES.map(s => ({ name: s.name, country: s.country })),
   };
 }
@@ -230,10 +230,10 @@ function archiveNews({ q = '', source = '', limit = 20, offset = 0 } = {}) {
   }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const total = db.prepare(`SELECT COUNT(*) c FROM news_articles ${w}`).get(...params).c;
-  const rows = db.prepare(`SELECT url, source, title, published_at, fetched_at, image_url FROM news_articles
+  const rows = db.prepare(`SELECT url, source, title, published_at, fetched_at, image_url, (SELECT COUNT(*) FROM news_comments nc WHERE nc.article_url=news_articles.url) AS comment_count FROM news_articles
     ${w} ORDER BY COALESCE(published_at, fetched_at) DESC LIMIT ? OFFSET ?`).all(...params, lim, off);
   return {
-    articles: rows.map(r => ({ title: r.title, url: r.url, source: r.source, publishedAt: r.published_at || r.fetched_at || null, imageUrl: r.image_url || '' })),
+    articles: rows.map(r => ({ title: r.title, url: r.url, source: r.source, publishedAt: r.published_at || r.fetched_at || null, imageUrl: r.image_url || '', commentCount: r.comment_count || 0 })),
     total,
     sources: SOURCES.map(s => ({ name: s.name, country: s.country })),
   };

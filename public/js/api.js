@@ -3,8 +3,8 @@
 const params = new URLSearchParams(location.search);
 export const API_BASE = params.get('api') || '';
 
-export { PINNED_COUNTRIES, COUNTRY_NAMES, SUGGESTED_CITIES } from './countries.js?v=20261219';
-import { COUNTRY_NAMES } from './countries.js?v=20261219';
+export { PINNED_COUNTRIES, COUNTRY_NAMES, SUGGESTED_CITIES } from './countries.js?v=20261220';
+import { COUNTRY_NAMES } from './countries.js?v=20261220';
 
 // <option> list for a country <select>: pinned countries first, then the
 // rest of the world alphabetically (COUNTRY_NAMES is already in that order).
@@ -75,8 +75,9 @@ export function statusTag(v) {
 export function reportCard(r) {
   const loc = [r.city, r.country].filter(Boolean).join(', ');
   const href = '#/report/' + esc(r.id);
-  const photos = Array.isArray(r.photos) && r.photos.length
-    ? `<div style="margin:8px 0"><a href="${href}"><img src="${esc(r.photos[0])}" alt="Photo attached to report" style="max-height:180px;border-radius:10px"></a></div>` : '';
+  const thumb = r.thumbnailUrl || (Array.isArray(r.photos) && r.photos.length ? r.photos[0] : '');
+  const photos = thumb
+    ? `<div style="margin:8px 0"><a href="${href}"><img src="${esc(thumb)}" alt="Photo attached to report" loading="lazy" style="max-height:180px;border-radius:10px"></a></div>` : '';
   // The whole card opens the report: on phones people tap the photo, the text
   // or the counts line — not just the title. The counts line is a real link so
   // tapping "comments" opens the report's comments instead of selecting text.
@@ -89,6 +90,34 @@ export function reportCard(r) {
     <div class="report-meta"><a href="${href}">✓ ${r.confirmCount || 0} confirmed · ${r.commentCount || 0} comments</a> · <a href="${href}">View report &rarr;</a></div>
   </article>`;
 }
+// --- Image shrinking in the browser (feed speed, Dec 20 2026) ---
+// Photos are resized before upload (max 1600px) and one small thumbnail
+// (max 480px) is made from the first photo, so the home feed never has to
+// download full-size photos. Falls back to the original data URL if the
+// browser cannot decode/resize it.
+export function resizeImageDataUrl(dataUrl, maxDim, quality = 0.82) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+        if (scale >= 1 && dataUrl.length < 700000) return resolve(dataUrl);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      } catch { resolve(dataUrl); }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+export const makeThumbnail = (dataUrl) => resizeImageDataUrl(dataUrl, 480, 0.72);
+
 export function emptyReports(country) {
   return `<div class="empty"><strong>No reports here yet — be the first to report</strong>
     <p>Nothing has been reported${country ? ' in ' + esc(country) : ''} yet. If you see something, share it so others can check before they go.</p>

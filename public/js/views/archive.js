@@ -1,7 +1,7 @@
 // Archive view: every verified DOVECHEK update and every stored agency
 // story, searchable by word/place and filterable by category (DOVECHEK tab)
 // or publisher (Agency tab). Public — no login needed.
-import { api, CATEGORIES, esc, reportCard } from '../api.js?v=20261221';
+import { api, CATEGORIES, esc, reportCard } from '../api.js?v=20261223';
 
 const PAGE = 20;
 const NEWS_SOURCES_FALLBACK = ['CBC', 'Global News', 'BBC', 'Premium Times', 'Vanguard', 'Channels TV', 'NPR'];

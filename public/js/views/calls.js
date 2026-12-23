@@ -1,11 +1,11 @@
 // Audio/video call UI — WebRTC via /api/calls + WS signalling, polling fallback.
 // Contract rules honoured: queue ICE candidates arriving before the remote
 // description is set; show "connected" ONLY on connectionstatechange === "connected".
-import { api, esc } from '../api.js?v=20261221';
-import { currentUser, friendlyError } from '../auth.js?v=20261221';
-import { onWsMessage, wsSend } from '../ws.js?v=20261221';
-import { toast } from '../app.js?v=20261221';
-import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261221';
+import { api, esc } from '../api.js?v=20261223';
+import { currentUser, friendlyError } from '../auth.js?v=20261223';
+import { onWsMessage, wsSend } from '../ws.js?v=20261223';
+import { toast } from '../app.js?v=20261223';
+import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261223';
 
 let pc = null, localStream = null, pollTimer = null, lastSeq = 0, remoteDescSet = false;
 let queuedCandidates = [];
@@ -25,25 +25,30 @@ export async function renderCall(el, callId) {
   callEnded = false;
   const me = currentUser() || {};
   el.innerHTML = `
-    <div class="page-head"><h1>Call</h1><p>Audio and video calls are peer-to-peer. If the connection cannot be established, you will see a plain-language explanation — not a silent failure.</p></div>
-    <div class="call-stage">
-      <div class="call-hero" id="call-hero">
-        <div class="incoming-avatar-wrap"><span class="incoming-pulse"></span><span class="incoming-pulse delay"></span><div class="incoming-avatar" id="call-avatar">?</div></div>
+    <div class="call-stage" id="call-stage">
+      <div class="call-top">
         <p class="call-hero-name" id="call-hero-name">DOVECHEK call</p>
+        <p class="call-status" id="call-status">Connecting…</p>
       </div>
-      <div class="call-videos hidden" id="call-videos">
-        <video id="remote-video" class="call-remote-video" autoplay playsinline></video>
-        <video id="local-video" class="call-local-video" autoplay muted playsinline></video>
+      <div class="call-centre">
+        <div class="call-hero" id="call-hero">
+          <div class="call-avatar" id="call-avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="currentColor"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z" fill="currentColor"/></svg><span id="call-avatar-initial">?</span></div>
+        </div>
+        <div class="call-videos hidden" id="call-videos">
+          <video id="remote-video" class="call-remote-video" autoplay playsinline></video>
+          <video id="local-video" class="call-local-video hidden" autoplay muted playsinline></video>
+        </div>
       </div>
-      <p class="call-status" id="call-status">Connecting…</p>
-      <p class="small" id="call-detail" style="color:#c7d3e4">Setting up a secure connection.</p>
+      <p class="small call-detail" id="call-detail">Setting up a secure connection.</p>
       <p class="small" id="call-diagnostics" style="display:none;color:#fbbf24;word-break:break-word"></p>
-      <div class="call-controls">
-        <button class="btn btn-navy" type="button" id="mute-btn" title="Mute microphone">🎙️</button>
-        <button class="btn btn-danger" type="button" id="end-btn" title="End call">✕</button>
+      <div class="call-controls" role="group" aria-label="Call controls">
+        <div class="call-control"><button class="call-ctl-btn" type="button" id="speaker-btn" aria-pressed="false" aria-label="Speaker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button><span>Speaker</span></div>
+        <div class="call-control"><button class="call-ctl-btn off" type="button" id="video-btn" aria-pressed="false" aria-label="Video"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="12" height="10" rx="2" fill="currentColor"/><path d="M15 10.5 21 7v10l-6-3.5z" fill="currentColor"/></svg></button><span>Video</span></div>
+        <div class="call-control"><button class="call-ctl-btn" type="button" id="mute-btn" aria-pressed="false" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button><span>Mute</span></div>
+        <div class="call-control"><button class="call-ctl-btn end" type="button" id="end-btn" aria-label="End call"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15c-3.3 0-6.6-1.2-9-3.4L4.6 8c.5-.5 1.3-.5 1.8 0l1.7 1.7c.4.4.4 1.1 0 1.5l-.7.7a12.6 12.6 0 0 0 8.4 0l-.7-.7c-.4-.4-.4-1.1 0-1.5L16.8 8c.5-.5 1.3-.5 1.8 0l1.6 3.6C17.8 13.8 15.3 15 12 15z" fill="currentColor" transform="rotate(135 12 12)"/></svg></button><span>End</span></div>
       </div>
     </div>
-    <p class="small muted" style="margin-top:12px">Your browser will ask for microphone (and camera for video calls) permission. DOVECHEK does not record calls.</p>`;
+    <p class="small muted" style="margin-top:12px">Your browser will ask for microphone (and camera for video) permission. DOVECHEK does not record calls.</p>`;
 
   const statusEl = el.querySelector('#call-status');
   const detailEl = el.querySelector('#call-detail');
@@ -72,15 +77,26 @@ export async function renderCall(el, callId) {
   // Video area appears ONLY for a connected video call with a live remote
   // stream. Ringing/connecting and audio-only calls show the hero alone —
   // never an empty <video> (which Android renders as a grey play placeholder).
-  let callKind = 'audio', isConnected = false, remoteVideoActive = false;
+  let callKind = 'audio', isConnected = false, remoteVideoActive = false, localVideoOn = false;
   function updateVideoVisibility() {
-    const showVideo = callKind === 'video' && isConnected && remoteVideoActive;
+    const showVideo = isConnected && remoteVideoActive;
     videosEl.classList.toggle('hidden', !showVideo);
     heroEl.classList.toggle('hidden', showVideo);
-    heroEl.classList.toggle('connected', isConnected && !showVideo);
+    localVideo.classList.toggle('hidden', !localVideoOn);
   }
   remoteVideo.addEventListener('playing', () => { remoteVideoActive = true; updateVideoVisibility(); });
 
+  let connectedAt = null, timerInt = null;
+  function startTimer() {
+    if (timerInt) return;
+    connectedAt = Date.now();
+    const tick = () => {
+      const s = Math.floor((Date.now() - connectedAt) / 1000);
+      statusEl.textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+    };
+    tick(); timerInt = setInterval(tick, 1000);
+  }
+  function stopTimer() { clearInterval(timerInt); timerInt = null; connectedAt = null; }
   function setStatus(text, cls, detail) {
     statusEl.textContent = text;
     statusEl.className = 'call-status' + (cls ? ' ' + cls : '');
@@ -110,12 +126,19 @@ export async function renderCall(el, callId) {
   const isCaller = call.callerId === me.id || call.caller?.id === me.id;
   const otherUsername = isCaller ? call.calleeUsername : call.callerUsername;
   el.querySelector('#call-hero-name').textContent = otherUsername ? '@' + otherUsername : 'DOVECHEK user';
-  el.querySelector('#call-avatar').textContent = String(otherUsername || '?').charAt(0).toUpperCase();
+  el.querySelector('#call-avatar-initial').textContent = String(otherUsername || '?').charAt(0).toUpperCase();
 
   // 2. Local media.
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: kind === 'video' });
-    if (kind === 'video') localVideo.srcObject = localStream;
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: kind === 'video' });
+    } catch (e) {
+      if (kind !== 'video') throw e;
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      setTimeout(() => toast('Camera unavailable — continuing with audio only. Tap Video to try again.'), 600);
+    }
+    if (localStream.getVideoTracks().length) { localVideoOn = true; localVideo.srcObject = localStream; }
+    const vb = el.querySelector('#video-btn'); vb.classList.toggle('off', !localVideoOn); vb.classList.toggle('on', localVideoOn); vb.setAttribute('aria-pressed', String(localVideoOn)); updateVideoVisibility();
   } catch {
     setStatus('Microphone unavailable', 'failed', 'Your browser blocked the microphone (or no microphone was found). Allow microphone access and try again — the call cannot start without it.');
     return;
@@ -128,7 +151,11 @@ export async function renderCall(el, callId) {
     remoteVideo.srcObject = e.streams[0];
     remoteVideo.play?.().catch(() => { /* autoplay of remote media is allowed once call UI is open */ });
     if (e.track && e.track.kind === 'video') {
+      remoteVideoActive = !e.track.muted;
       e.track.addEventListener('unmute', () => { remoteVideoActive = true; updateVideoVisibility(); });
+      e.track.addEventListener('mute', () => { remoteVideoActive = false; updateVideoVisibility(); });
+      e.track.addEventListener('ended', () => { remoteVideoActive = false; updateVideoVisibility(); });
+      updateVideoVisibility();
     }
   };
 
@@ -177,11 +204,11 @@ export async function renderCall(el, callId) {
   pc.onconnectionstatechange = () => {
     if (!pc) return;
     const s = pc.connectionState;
-    if (s === 'connected') { stopTones(); isConnected = true; updateVideoVisibility(); setStatus('Connected', 'connected', 'You are now connected. Speak normally.'); }
+    if (s === 'connected') { stopTones(); isConnected = true; updateVideoVisibility(); setStatus('Connected', 'connected', 'You are now connected. Speak normally.'); startTimer(); }
     else if (s === 'connecting') { isConnected = false; updateVideoVisibility(); setStatus('Connecting…', '', 'Establishing a secure peer-to-peer connection.'); }
-    else if (s === 'failed') { stopTones(); isConnected = false; updateVideoVisibility(); setStatus('Connection failed', 'failed', 'The call could not connect. This is often a network or firewall issue — try again, or switch to a different network. Your messages still work.'); showDiagnostics(); }
+    else if (s === 'failed') { stopTones(); stopTimer(); isConnected = false; updateVideoVisibility(); setStatus('Connection failed', 'failed', 'The call could not connect. This is often a network or firewall issue — try again, or switch to a different network. Your messages still work.'); showDiagnostics(); }
     else if (s === 'disconnected') { isConnected = false; updateVideoVisibility(); setStatus('Connection lost', 'failed', 'The connection dropped. It will try to recover — if it does not, end the call and try again.'); }
-    else if (s === 'closed') { isConnected = false; updateVideoVisibility(); setStatus('Call ended', '', ''); }
+    else if (s === 'closed') { stopTimer(); isConnected = false; updateVideoVisibility(); setStatus('Call ended', '', ''); }
   };
   pc.oniceconnectionstatechange = () => {
     if (pc && pc.iceConnectionState === 'failed') { setStatus('Connection failed', 'failed', 'The call could not connect (network/firewall). Try again on a different network.'); showDiagnostics(); }
@@ -228,16 +255,88 @@ export async function renderCall(el, callId) {
   }, 2500);
 
   let muted = false;
-  el.querySelector('#mute-btn').addEventListener('click', (e) => {
+  const muteBtn = el.querySelector('#mute-btn');
+  muteBtn.addEventListener('click', () => {
     muted = !muted;
     localStream?.getAudioTracks().forEach(t => { t.enabled = !muted; });
-    e.currentTarget.textContent = muted ? '🔇' : '🎙️';
+    muteBtn.classList.toggle('off', muted);
+    muteBtn.setAttribute('aria-pressed', String(muted));
     toast(muted ? 'Microphone muted.' : 'Microphone on.');
+  });
+
+  let speakerOn = false;
+  const speakerBtn = el.querySelector('#speaker-btn');
+  speakerBtn.addEventListener('click', async () => {
+    speakerOn = !speakerOn;
+    speakerBtn.classList.toggle('on', speakerOn);
+    speakerBtn.setAttribute('aria-pressed', String(speakerOn));
+    let applied = false;
+    try {
+      if (typeof remoteVideo.setSinkId === 'function') {
+        let deviceId = '';
+        if (speakerOn && navigator.mediaDevices?.enumerateDevices) {
+          const outs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'default');
+          if (outs.length) deviceId = outs[0].deviceId;
+        }
+        await remoteVideo.setSinkId(deviceId);
+        applied = true;
+      }
+    } catch { applied = false; }
+    toast(speakerOn
+      ? (applied ? 'Speaker on.' : 'Speaker on — if sound stays in the earpiece, your phone controls the route.')
+      : 'Speaker off.');
+  });
+
+  const videoBtn = el.querySelector('#video-btn');
+  function syncVideoBtn() {
+    videoBtn.classList.toggle('off', !localVideoOn);
+    videoBtn.classList.toggle('on', localVideoOn);
+    videoBtn.setAttribute('aria-pressed', String(localVideoOn));
+    updateVideoVisibility();
+  }
+  let renegotiating = false;
+  async function renegotiate() {
+    if (!pc || renegotiating || pc.signalingState !== 'stable') return;
+    renegotiating = true;
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await sendSignal('offer', offer);
+    } catch (err) { console.warn('Renegotiation failed', err); }
+    renegotiating = false;
+  }
+  videoBtn.addEventListener('click', async () => {
+    if (!pc || callEnded) return;
+    const existing = localStream?.getVideoTracks()[0];
+    if (localVideoOn && existing) {
+      existing.enabled = false;
+      localVideoOn = false; syncVideoBtn();
+      toast('Camera off.');
+      return;
+    }
+    if (existing) {
+      existing.enabled = true;
+      localVideoOn = true; localVideo.srcObject = localStream; syncVideoBtn();
+      toast('Camera on.');
+      return;
+    }
+    // Audio call -> add camera and renegotiate over existing signalling.
+    try {
+      const cam = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      const track = cam.getVideoTracks()[0];
+      localStream.addTrack(track);
+      pc.addTrack(track, localStream);
+      localVideoOn = true; localVideo.srcObject = localStream; syncVideoBtn();
+      await renegotiate();
+      toast('Camera on.');
+    } catch {
+      toast('Camera blocked or unavailable — audio continues. Allow camera access and tap Video again.');
+    }
   });
 
   async function endCall(msg) {
     if (callEnded) return;
-    cleanupCall(); off();
+    stopTimer(); cleanupCall(); off();
     isConnected = false; remoteVideoActive = false; updateVideoVisibility();
     setStatus('Call ended', '', msg || '');
     toast(msg || 'Call ended.');

@@ -208,6 +208,19 @@ if (!_userCols.includes('username')) {
 }
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(LOWER(username))');
 
+// Message attachments migration (Dec 23, 2026): file sharing + voice notes.
+// File bytes live on the persistent disk (DATA_DIR/attachments), never in
+// the DB/feed; this table is metadata only. messages.attachment_id links a
+// message to its attachment (text may be empty for attachment-only sends).
+db.exec(`CREATE TABLE IF NOT EXISTS message_attachments (
+  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id),
+  sender_id TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL,
+  mime TEXT NOT NULL, size INTEGER NOT NULL, original_name TEXT NOT NULL DEFAULT '',
+  stored_name TEXT NOT NULL, duration_seconds REAL, created_at TEXT NOT NULL)`);
+const _msgCols = db.prepare('PRAGMA table_info(messages)').all().map(c => c.name);
+if (!_msgCols.includes('attachment_id')) db.exec('ALTER TABLE messages ADD COLUMN attachment_id TEXT');
+db.exec('CREATE INDEX IF NOT EXISTS idx_attachments_conv ON message_attachments(conversation_id, created_at)');
+
 function rowToReport(r) {
   if (!r) return null;
   const author = db.prepare('SELECT username FROM users WHERE id=?').get(r.author_id);
@@ -288,4 +301,4 @@ function logModeration(actorId, action, targetType, targetId, reason = '') {
   db.prepare(`INSERT INTO moderation_log (id,actor_id,action,target_type,target_id,reason,created_at)
     VALUES (?,?,?,?,?,?,?)`).run(randomUUID(), actorId, action, targetType, targetId, reason, new Date().toISOString());
 }
-module.exports = { db, rowToReport, rowToReportLight, REPORT_LIST_COLUMNS, safeJson, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration };
+module.exports = { db, dataDir, rowToReport, rowToReportLight, REPORT_LIST_COLUMNS, safeJson, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration };

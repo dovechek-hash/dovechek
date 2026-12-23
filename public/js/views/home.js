@@ -2,8 +2,8 @@
 // (category filters), safety news (source + country filters).
 // Layout mirrors the in-Muse Space prototype: live first, then browse,
 // then the feed.
-import { api, PINNED_COUNTRIES, countryOptions, SUGGESTED_CITIES, CATEGORIES, esc, reportCard, emptyReports, timeAgo } from '../api.js?v=20261223e';
-import { toast } from '../app.js?v=20261223e';
+import { api, PINNED_COUNTRIES, countryOptions, SUGGESTED_CITIES, CATEGORIES, esc, reportCard, emptyReports, timeAgo } from '../api.js?v=20261223f';
+import { toast } from '../app.js?v=20261223f';
 
 const NEWS_SOURCES_FALLBACK = [
   { name: 'CBC', country: 'Canada' }, { name: 'Global News', country: 'Canada' },

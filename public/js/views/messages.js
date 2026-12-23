@@ -1,19 +1,40 @@
 // Messaging UI: conversation list + thread, WS realtime with REST polling fallback.
-import { api, esc, timeAgo } from '../api.js?v=20261223c';
-import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223c';
-import { onWsMessage } from '../ws.js?v=20261223c';
-import { toast } from '../app.js?v=20261223c';
+import { api, esc, timeAgo } from '../api.js?v=20261223d';
+import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223d';
+import { onWsMessage } from '../ws.js?v=20261223d';
+import { toast } from '../app.js?v=20261223d';
 
-export async function renderMessages(el) {
+export async function renderMessages(el, initialTab) {
   if (!isAuthed()) {
     el.innerHTML = `<div class="card auth-card"><h1>Messages</h1><p class="muted">Sign in to message other DOVECHEK members.</p><a class="btn btn-primary btn-block" href="#/auth">Sign in</a></div>`;
     return;
   }
   el.innerHTML = `<div class="page-head"><h1>Messages</h1><p>Private messages with other community members.</p></div>
-    <h2 style="margin:6px 0 10px">Conversations</h2>
-    <div id="conv-list"><p class="muted">Loading conversations…</p></div>
-    <div id="call-history"><h2 style="margin:18px 0 10px">Call history</h2><p class="muted">Loading calls…</p></div>`;
-  loadCallHistory(el);
+    <div class="msg-tabs" role="tablist" aria-label="Messages sections">
+      <button type="button" role="tab" id="tab-conversations" class="msg-tab">Conversations</button>
+      <button type="button" role="tab" id="tab-calls" class="msg-tab">Call history <span id="calls-tab-badge" class="badge hidden">0</span></button>
+    </div>
+    <div id="conv-pane"><div id="conv-list"><p class="muted">Loading conversations…</p></div></div>
+    <div id="call-history" class="hidden"><p class="muted">Loading calls…</p></div>`;
+  let historyLoaded = false;
+  const showTab = (tab) => {
+    const calls = tab === 'calls';
+    el.querySelector('#conv-pane')?.classList.toggle('hidden', calls);
+    el.querySelector('#call-history')?.classList.toggle('hidden', !calls);
+    el.querySelector('#tab-conversations')?.classList.toggle('active', !calls);
+    el.querySelector('#tab-calls')?.classList.toggle('active', calls);
+    el.querySelector('#tab-conversations')?.setAttribute('aria-selected', String(!calls));
+    el.querySelector('#tab-calls')?.setAttribute('aria-selected', String(calls));
+    if (calls && !historyLoaded) { historyLoaded = true; loadCallHistory(el); }
+  };
+  el.querySelector('#tab-conversations')?.addEventListener('click', () => showTab('conversations'));
+  el.querySelector('#tab-calls')?.addEventListener('click', () => showTab('calls'));
+  showTab(initialTab === 'calls' ? 'calls' : 'conversations');
+  // Prefetch missed count for the tab badge WITHOUT marking seen.
+  api('/api/calls/history?limit=1').then(d => {
+    const n = d.missedUnseen || 0, b = el.querySelector('#calls-tab-badge');
+    if (b && n > 0) { b.textContent = n; b.classList.remove('hidden'); }
+  }).catch(() => {});
   const box = el.querySelector('#conv-list');
   try {
     const data = await api('/api/conversations');
@@ -50,9 +71,9 @@ async function loadCallHistory(el) {
   try {
     const data = await api('/api/calls/history?limit=50&markSeen=1');
     const list = data.history || [];
-    document.getElementById('missed-calls-badge')?.classList.add('hidden');
+    document.getElementById('missed-calls-badge')?.classList.add('hidden'); el.querySelector('#calls-tab-badge')?.classList.add('hidden');
     if (!list.length) {
-      box.innerHTML = `<h2 style="margin:18px 0 10px">Call history</h2><div class="empty"><strong>No calls yet</strong><p>Calls you make, receive or miss will appear here with their duration.</p></div>`;
+      box.innerHTML = `<div class="empty"><strong>No calls yet</strong><p>Calls you make, receive or miss will appear here with their duration.</p></div>`;
       return;
     }
     const rowHtml = (h) => `
@@ -67,7 +88,7 @@ async function loadCallHistory(el) {
       </article>`;
     const render = (showAll) => {
       const shown = showAll ? list : list.slice(0, 5);
-      box.innerHTML = `<h2 style="margin:18px 0 10px">Call history</h2>` + shown.map(rowHtml).join('') +
+      box.innerHTML = shown.map(rowHtml).join('') +
         (list.length > 5 ? `<button type="button" class="btn btn-outline btn-block" id="call-history-toggle" style="margin-top:10px">${showAll ? 'Show fewer calls' : 'See all calls (' + list.length + ')'}</button>` : '');
       box.querySelector('#call-history-toggle')?.addEventListener('click', () => render(!showAll));
       box.querySelectorAll('.call-history-row').forEach(row => {
@@ -95,9 +116,9 @@ async function loadCallHistory(el) {
         btn.addEventListener('keydown', (e) => e.stopPropagation());
       });
     };
-    render(false);
+    render(true);
   } catch (err) {
-    box.innerHTML = `<h2 style="margin:18px 0 10px">Call history</h2><p class="muted">Call history could not be loaded. ${esc(friendlyError(err))}</p>`;
+    box.innerHTML = `<p class="muted">Call history could not be loaded. ${esc(friendlyError(err))}</p>`;
   }
 }
 

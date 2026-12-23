@@ -1,8 +1,8 @@
 // Auth screens: sign up (email-code confirmation), sign in, forgot/reset.
-import { register, confirm, login, forgot, resetPassword, friendlyError } from '../auth.js?v=20261223f';
-import { navigate } from '../router.js?v=20261223f';
-import { toast } from '../app.js?v=20261223f';
-import { attachPasswordToggle } from '../passwordToggle.js?v=20261223f';
+import { register, confirm, login, forgot, resetPassword, friendlyError } from '../auth.js?v=20261223g';
+import { navigate } from '../router.js?v=20261223g';
+import { toast } from '../app.js?v=20261223g';
+import { attachPasswordToggle } from '../passwordToggle.js?v=20261223g';
 
 let mode = 'signin'; // signin | signup | confirm | forgot | reset
 let pendingEmail = '';

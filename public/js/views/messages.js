@@ -1,8 +1,8 @@
 // Messaging UI: conversation list + thread, WS realtime with REST polling fallback.
-import { api, esc, timeAgo, getToken } from '../api.js?v=20261223f';
-import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223f';
-import { onWsMessage } from '../ws.js?v=20261223f';
-import { toast } from '../app.js?v=20261223f';
+import { api, esc, timeAgo, getToken } from '../api.js?v=20261223g';
+import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223g';
+import { onWsMessage } from '../ws.js?v=20261223g';
+import { toast } from '../app.js?v=20261223g';
 
 export async function renderMessages(el, initialTab) {
   if (!isAuthed()) {
@@ -43,11 +43,16 @@ export async function renderMessages(el, initialTab) {
       box.innerHTML = `<div class="empty"><strong>No conversations yet</strong><p>Open any report on the Safety Map and tap Message to reach the person who posted it. Messages are private between you and the other person.</p></div>`;
       return;
     }
+    const meId = currentUser()?.id;
     box.innerHTML = list.map(c => {
       const other = c.otherUser || {};
+      const unread = c.unreadCount || 0;
+      const mineLast = c.lastMessage && meId && c.lastMessage.senderId === meId;
+      const tick = mineLast
+        ? ` <span class="msg-tick${c.lastMessage.readAt ? ' read' : ''}" title="${c.lastMessage.readAt ? 'Read' : 'Sent'}">${c.lastMessage.readAt ? '✓✓' : '✓'}</span>` : '';
       return `<a href="#/messages/${esc(c.id)}" style="text-decoration:none;color:inherit"><article class="report-card">
-        <h3>${esc(other.username ? '@' + other.username : 'DOVECHEK user')}</h3>
-        <p class="report-desc">${esc(c.lastMessage?.text || c.lastMessage || 'No messages yet')}</p>
+        <h3>${esc(other.username ? '@' + other.username : 'DOVECHEK user')}${unread ? ` <span class="conv-unread-badge" aria-label="${unread} unread">${unread}</span>` : ''}</h3>
+        <p class="report-desc${unread ? ' conv-unread' : ''}">${esc(c.lastMessage?.text || c.lastMessage || 'No messages yet')}${tick}</p>
         <div class="report-meta">${timeAgo(c.updatedAt || c.lastMessage?.createdAt)}</div>
       </article></a>`;
     }).join('');
@@ -156,6 +161,38 @@ export async function renderConversation(el, convId) {
   const list = el.querySelector('#msg-list');
   let otherUserId = null;
   let lastSignature = '';
+  let lastReadSignature = '';
+  // Read receipts: ✓ sent, blue ✓✓ read, "Seen HH:MM" under the last of
+  // my messages the other person has read. Attachments/voice included —
+  // receipt lives on the message row, whatever it carries.
+  const tickHtml = (m) => `<span class="msg-tick${m.readAt ? ' read' : ''}" data-tick="${esc(m.id)}" title="${m.readAt ? 'Read' : 'Sent'}">${m.readAt ? '✓✓' : '✓'}</span>`;
+  const seenLabel = (iso) => {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const today = new Date().toDateString() === d.toDateString();
+    return 'Seen ' + (today
+      ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      : timeAgo(iso));
+  };
+  function updateTicksInPlace(msgs) {
+    // Read-state changed but message set didn't: flip ticks + Seen line
+    // without re-rendering, so playing audio/video is never interrupted.
+    for (const m of msgs) {
+      const t = list.querySelector(`[data-tick="${CSS.escape(m.id)}"]`);
+      if (t) {
+        t.textContent = m.readAt ? '✓✓' : '✓';
+        t.classList.toggle('read', !!m.readAt);
+        t.title = m.readAt ? 'Read' : 'Sent';
+      }
+    }
+    list.querySelector('.msg-seen')?.remove();
+    const lastMineRead = [...msgs].reverse().find(m => m.senderId === me.id && m.readAt);
+    if (lastMineRead) {
+      const bubble = list.querySelector(`[data-msg="${CSS.escape(lastMineRead.id)}"]`);
+      if (bubble) bubble.insertAdjacentHTML('afterend',
+        `<div class="msg-seen">${esc(seenLabel(lastMineRead.readAt))}</div>`);
+    }
+  }
   const blobUrls = new Map(); // attachmentId -> objectURL (auth-fetched)
 
   async function attachmentUrl(att) {
@@ -209,12 +246,21 @@ export async function renderConversation(el, convId) {
         el.querySelector('#conv-title').textContent = other.username ? '@' + other.username : 'Conversation';
       }
       const signature = msgs.map(m => m.id).join(',');
-      if (signature === lastSignature) return; // don't interrupt audio/video playback on poll
+      const readSignature = msgs.map(m => m.readAt || '').join(',');
+      if (signature === lastSignature) {
+        // Same messages: only receipts may have changed (blue ticks).
+        if (readSignature !== lastReadSignature) { lastReadSignature = readSignature; updateTicksInPlace(msgs); }
+        return; // don't interrupt audio/video playback on poll
+      }
       lastSignature = signature;
+      lastReadSignature = readSignature;
       if (!msgs.length) { list.innerHTML = '<p class="muted">No messages yet — say hello.</p>'; return; }
+      const lastMineRead = [...msgs].reverse().find(m => m.senderId === me.id && m.readAt);
       list.innerHTML = msgs.map(m => {
         const mine = m.senderId === me.id || m.sender?.id === me.id;
-        return `<div class="msg-bubble ${mine ? 'me' : 'them'}">${attachmentHtml(m.attachment)}${m.text ? `<div>${esc(m.text)}</div>` : ''}<div class="msg-time">${timeAgo(m.createdAt)}</div></div>`;
+        const seen = lastMineRead && m.id === lastMineRead.id
+          ? `<div class="msg-seen">${esc(seenLabel(m.readAt))}</div>` : '';
+        return `<div class="msg-bubble ${mine ? 'me' : 'them'}" data-msg="${esc(m.id)}">${attachmentHtml(m.attachment)}${m.text ? `<div>${esc(m.text)}</div>` : ''}<div class="msg-time">${timeAgo(m.createdAt)}${mine ? ' ' + tickHtml(m) : ''}</div></div>${seen}`;
       }).join('');
       list.scrollTop = list.scrollHeight;
       hydrateAttachments(msgs);
@@ -226,6 +272,7 @@ export async function renderConversation(el, convId) {
 
   const off = onWsMessage((d) => {
     if ((d.type === 'message' || d.type === 'message.new') && (d.conversationId === convId || d.message?.conversationId === convId)) loadMessages();
+    if (d.type === 'messages_read' && d.conversationId === convId) loadMessages();
   });
   const poll = setInterval(() => { if (document.body.contains(list)) loadMessages(); else { clearInterval(poll); off(); } }, 10000);
 

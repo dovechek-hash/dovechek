@@ -1,17 +1,17 @@
 // Hash router for the DOVECHEK SPA.
-import { renderHome } from './views/home.js?v=20261223d';
-import { renderMap } from './views/map.js?v=20261223d';
-import { renderReport, renderReportDetail } from './views/report.js?v=20261223d';
-import { renderAlerts } from './views/alerts.js?v=20261223d';
-import { renderProfile } from './views/profile.js?v=20261223d';
-import { renderMessages, renderConversation } from './views/messages.js?v=20261223d';
-import { renderCall } from './views/calls.js?v=20261223d';
-import { renderLive } from './views/live.js?v=20261223d';
-import { renderNewsReader } from './views/newsReader.js?v=20261223d';
-import { renderArchive } from './views/archive.js?v=20261223d';
-import { renderAuth } from './views/authView.js?v=20261223d';
-import { renderLegal } from './views/legal.js?v=20261223d';
-import { renderAdmin } from './views/admin.js?v=20261223d';
+import { renderHome } from './views/home.js?v=20261223e';
+import { renderMap } from './views/map.js?v=20261223e';
+import { renderReport, renderReportDetail } from './views/report.js?v=20261223e';
+import { renderAlerts } from './views/alerts.js?v=20261223e';
+import { renderProfile } from './views/profile.js?v=20261223e';
+import { renderMessages, renderConversation } from './views/messages.js?v=20261223e';
+import { renderCall } from './views/calls.js?v=20261223e';
+import { renderLive } from './views/live.js?v=20261223e';
+import { renderNewsReader } from './views/newsReader.js?v=20261223e';
+import { renderArchive } from './views/archive.js?v=20261223e';
+import { renderAuth } from './views/authView.js?v=20261223e';
+import { renderLegal } from './views/legal.js?v=20261223e';
+import { renderAdmin } from './views/admin.js?v=20261223e';
 
 const routes = [
   { re: /^#\/home\/?$/, fn: renderHome, tab: 'home' },

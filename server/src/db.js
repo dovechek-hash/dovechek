@@ -229,6 +229,15 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_attachments_conv ON message_attachments(
 if (!_msgCols.includes('read_at')) db.exec('ALTER TABLE messages ADD COLUMN read_at TEXT');
 db.exec('CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(conversation_id, sender_id, read_at)');
 
+// Native push (Dec 23, 2026): one row per device FCM token. Token is
+// unique — re-registering the same device moves it to the signed-in user.
+// Dead tokens are pruned by server/src/push.js when FCM reports them gone.
+db.exec(`CREATE TABLE IF NOT EXISTS device_tokens (
+  token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+  platform TEXT NOT NULL DEFAULT 'android',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_device_tokens_user ON device_tokens(user_id)');
+
 function rowToReport(r) {
   if (!r) return null;
   const author = db.prepare('SELECT username FROM users WHERE id=?').get(r.author_id);

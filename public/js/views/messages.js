@@ -1,8 +1,8 @@
 // Messaging UI: conversation list + thread, WS realtime with REST polling fallback.
-import { api, esc, timeAgo, getToken } from '../api.js?v=20261223g';
-import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223g';
-import { onWsMessage } from '../ws.js?v=20261223g';
-import { toast } from '../app.js?v=20261223g';
+import { api, esc, timeAgo, getToken } from '../api.js?v=20261223h';
+import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223h';
+import { onWsMessage } from '../ws.js?v=20261223h';
+import { toast } from '../app.js?v=20261223h';
 
 export async function renderMessages(el, initialTab) {
   if (!isAuthed()) {
@@ -236,16 +236,49 @@ export async function renderConversation(el, convId) {
     }
   }
 
+  // In-thread call cards (Dec 23, 2026): missed/declined/completed calls
+  // interleaved with messages, WhatsApp-style, DOVECHEK colours. Only the
+  // missed/declined card itself is tappable (call back, same kind) — no
+  // other tap target in the thread starts a call.
+  const fmtCallDur = (sec) => sec == null ? ''
+    : ' · ' + String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+  function callEventHtml(ev) {
+    const mine = ev.callerId === me.id;
+    const kindWord = ev.kind === 'video' ? 'video' : 'voice';
+    let title, sub = '', cls = '';
+    if (ev.outcome === 'missed') { title = `Missed ${kindWord} call`; sub = 'Tap to call back'; cls = ' missed'; }
+    else if (ev.outcome === 'declined') { title = `Declined ${kindWord} call`; sub = 'Tap to call back'; cls = ' declined'; }
+    else if (ev.outcome === 'cancelled') { title = `Cancelled ${kindWord} call`; }
+    else if (ev.outcome === 'ongoing') { title = `${kindWord === 'video' ? 'Video' : 'Voice'} call in progress`; }
+    else { title = `${mine ? 'Outgoing' : 'Incoming'} ${kindWord} call${fmtCallDur(ev.durationSeconds)}`; }
+    const icon = ev.outcome === 'missed' ? '↙' : ev.kind === 'video' ? '🎥' : '📞';
+    const inner = `<span class="call-event-icon">${icon}</span>
+      <span class="call-event-meta"><strong>${esc(title)}</strong>
+      ${sub ? `<small>${esc(sub)}</small>` : ''}
+      <small class="call-event-time">${esc(timeAgo(ev.startedAt))}</small></span>`;
+    const side = mine ? 'me' : 'them';
+    if (ev.outcome === 'missed' || ev.outcome === 'declined') {
+      return `<button type="button" class="call-event ${side}${cls}" data-callback="${esc(ev.kind || 'audio')}"
+        aria-label="${esc(title)}. Tap to call back">${inner}</button>`;
+    }
+    return `<div class="call-event ${side}${cls}">${inner}</div>`;
+  }
+
   async function loadMessages() {
     try {
       const data = await api(`/api/conversations/${encodeURIComponent(convId)}/messages?limit=50`);
       const msgs = data.messages || [];
+      const callEvents = data.callEvents || [];
       const other = data.otherUser || data.conversation?.otherUser;
       if (other) {
         otherUserId = other.id;
         el.querySelector('#conv-title').textContent = other.username ? '@' + other.username : 'Conversation';
       }
-      const signature = msgs.map(m => m.id).join(',');
+      // Signature covers call cards too (id+outcome+duration): a call
+      // ending while the thread is open changes it and the card appears;
+      // unchanged polls never re-render, so playback is not interrupted.
+      const signature = msgs.map(m => m.id).join(',') + '|' +
+        callEvents.map(ev => ev.id + ':' + ev.outcome + ':' + (ev.durationSeconds ?? '')).join(',');
       const readSignature = msgs.map(m => m.readAt || '').join(',');
       if (signature === lastSignature) {
         // Same messages: only receipts may have changed (blue ticks).
@@ -254,14 +287,25 @@ export async function renderConversation(el, convId) {
       }
       lastSignature = signature;
       lastReadSignature = readSignature;
-      if (!msgs.length) { list.innerHTML = '<p class="muted">No messages yet — say hello.</p>'; return; }
+      if (!msgs.length && !callEvents.length) { list.innerHTML = '<p class="muted">No messages yet — say hello.</p>'; return; }
       const lastMineRead = [...msgs].reverse().find(m => m.senderId === me.id && m.readAt);
-      list.innerHTML = msgs.map(m => {
-        const mine = m.senderId === me.id || m.sender?.id === me.id;
-        const seen = lastMineRead && m.id === lastMineRead.id
-          ? `<div class="msg-seen">${esc(seenLabel(m.readAt))}</div>` : '';
-        return `<div class="msg-bubble ${mine ? 'me' : 'them'}" data-msg="${esc(m.id)}">${attachmentHtml(m.attachment)}${m.text ? `<div>${esc(m.text)}</div>` : ''}<div class="msg-time">${timeAgo(m.createdAt)}${mine ? ' ' + tickHtml(m) : ''}</div></div>${seen}`;
-      }).join('');
+      const timeline = [
+        ...msgs.map(m => ({ at: m.createdAt, html: () => {
+          const mine = m.senderId === me.id || m.sender?.id === me.id;
+          const seen = lastMineRead && m.id === lastMineRead.id
+            ? `<div class="msg-seen">${esc(seenLabel(m.readAt))}</div>` : '';
+          return `<div class="msg-bubble ${mine ? 'me' : 'them'}" data-msg="${esc(m.id)}">${attachmentHtml(m.attachment)}${m.text ? `<div>${esc(m.text)}</div>` : ''}<div class="msg-time">${timeAgo(m.createdAt)}${mine ? ' ' + tickHtml(m) : ''}</div></div>${seen}`;
+        } })),
+        ...callEvents.map(ev => ({ at: ev.startedAt, html: () => callEventHtml(ev) })),
+      ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      list.innerHTML = timeline.map(t => t.html()).join('');
+      list.querySelectorAll('[data-callback]').forEach(card => {
+        card.addEventListener('click', async () => {
+          if (card.disabled) return; card.disabled = true;
+          try { await startCall(card.dataset.callback); }
+          finally { card.disabled = false; }
+        });
+      });
       list.scrollTop = list.scrollHeight;
       hydrateAttachments(msgs);
     } catch (err) {
@@ -273,6 +317,11 @@ export async function renderConversation(el, convId) {
   const off = onWsMessage((d) => {
     if ((d.type === 'message' || d.type === 'message.new') && (d.conversationId === convId || d.message?.conversationId === convId)) loadMessages();
     if (d.type === 'messages_read' && d.conversationId === convId) loadMessages();
+    // Call ended/declined/missed while thread open: refresh so its card
+    // appears (poll is fallback). Only calls with this person.
+    if ((d.type === 'call_update' || d.type === 'call_incoming') && d.call &&
+        ((d.call.callerId === me.id && d.call.calleeId === otherUserId) ||
+         (d.call.calleeId === me.id && d.call.callerId === otherUserId))) loadMessages();
   });
   const poll = setInterval(() => { if (document.body.contains(list)) loadMessages(); else { clearInterval(poll); off(); } }, 10000);
 

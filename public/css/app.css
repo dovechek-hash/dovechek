@@ -199,6 +199,12 @@ input,select,textarea{font-family:inherit;font-size:1rem;color:var(--ink)}
 .msg-bubble.me{align-self:flex-end;background:var(--navy);color:#fff;border-bottom-right-radius:4px}
 .msg-bubble.them{align-self:flex-start;background:#e8edf5;color:var(--ink);border-bottom-left-radius:4px}
 .msg-time{font-size:.72rem;opacity:.7;margin-top:3px}
+.msg-tick{font-size:.78rem;font-weight:700;letter-spacing:-2px;opacity:.85}
+.msg-tick.read{color:#53bdeb;opacity:1}
+.msg-seen{align-self:flex-end;font-size:.72rem;color:var(--muted);margin-top:-4px}
+.conv-unread{font-weight:700;color:var(--ink)}
+.conv-unread-badge{display:inline-block;min-width:20px;text-align:center;background:var(--danger);color:#fff;
+  font-size:.7rem;font-weight:800;border-radius:999px;padding:1px 6px;vertical-align:middle}
 .composer{display:flex;gap:8px;margin-top:14px}
 .composer input{flex:1;padding:11px 13px;border:1px solid #cbd5e1;border-radius:999px}
 .call-stage{position:relative;background-color:#0b1626;background-image:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'><g fill='none' stroke='%23ffffff' stroke-opacity='0.07' stroke-width='1.6'><path d='M30 14l14 5v12c0 10-6 17-14 21-8-4-14-11-14-21V19z'/><path d='M23 33l5 5 9-10'/><path d='M84 66c8-2 14 2 16 9-6 1-10 4-12 9-1-6-3-10-8-12 2-3 3-5 4-6z'/><circle cx='92' cy='26' r='9'/><path d='M14 88l6 6 12-13'/><path d='M58 96h22M58 104h14'/></g></svg>");background-size:120px 120px;border-radius:24px;padding:22px 16px 18px;color:#fff;text-align:center;min-height:70vh;display:flex;flex-direction:column}

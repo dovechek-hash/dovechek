@@ -164,6 +164,19 @@ if (!_reportCols.includes('thumbnail')) {
   db.exec("ALTER TABLE reports ADD COLUMN thumbnail TEXT NOT NULL DEFAULT ''");
 }
 
+// Call-history migration (Dec 23, 2026): lifecycle stamps + outcome on
+// calls, so history can show missed/outgoing/incoming + duration.
+// Run-on-start, no-op once columns exist. Old rows: outcome backfilled
+// from status (ended->completed, declined->declined); durations unknown.
+const _callCols = db.prepare('PRAGMA table_info(calls)').all().map(c => c.name);
+for (const [col, def] of [['answered_at','TEXT'],['ended_at','TEXT'],['outcome','TEXT'],['missed_seen','INTEGER NOT NULL DEFAULT 0']]) {
+  if (!_callCols.includes(col)) db.exec(`ALTER TABLE calls ADD COLUMN ${col} ${def}`);
+}
+db.exec("UPDATE calls SET outcome='completed' WHERE outcome IS NULL AND status='ended'");
+db.exec("UPDATE calls SET outcome='declined' WHERE outcome IS NULL AND status='declined'");
+db.exec('CREATE INDEX IF NOT EXISTS idx_calls_caller ON calls(caller_id, created_at DESC)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_calls_callee ON calls(callee_id, created_at DESC)');
+
 // Username migration: users.username is the public handle; users.name stays the
 // private real name. Runs on every start; no-op once the column exists.
 const _userCols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);

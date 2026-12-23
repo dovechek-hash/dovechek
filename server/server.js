@@ -17,6 +17,7 @@ app.use('/api', require('./src/routes/core'));
 app.use('/api', require('./src/routes/admin'));
 app.use('/api', require('./src/routes/messages'));
 app.use('/api', require('./src/routes/calls'));
+app.use('/api', require('./src/routes/push'));
 app.use('/api', require('./src/routes/misc'));
 
 // Static frontend (../public). A placeholder is created if the frontend

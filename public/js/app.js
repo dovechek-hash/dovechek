@@ -1,17 +1,17 @@
 // DOVECHEK app bootstrap: top bar, alerts badge, incoming-call listener, toasts.
-import { initRouter, navigate, route } from './router.js?v=20261223e';
-import { currentUser, isAuthed, logout, refreshMe } from './auth.js?v=20261223e';
-import { api } from './api.js?v=20261223e';
-import { connectWs, disconnectWs, onWsMessage } from './ws.js?v=20261223e';
-import { createInactivityWatcher } from './inactivity.js?v=20261223e';
-import { startRingtone, stopTones } from './ringtone.js?v=20261223e';
+import { initRouter, navigate, route } from './router.js?v=20261223f';
+import { currentUser, isAuthed, logout, refreshMe } from './auth.js?v=20261223f';
+import { api } from './api.js?v=20261223f';
+import { connectWs, disconnectWs, onWsMessage } from './ws.js?v=20261223f';
+import { createInactivityWatcher } from './inactivity.js?v=20261223f';
+import { startRingtone, stopTones } from './ringtone.js?v=20261223f';
 
 // Auto-logout after 5 minutes with no interaction (click, tap, keypress,
 // scroll). Runs only while signed in; the auth listener below starts/stops it.
 const inactivity = createInactivityWatcher({
   onTimeout: async () => {
     // A live call is genuine activity — never sign someone out mid-call.
-    if (location.hash.startsWith('#/call/')) { inactivity.poke(); return; }
+    if (location.hash.startsWith('#/call/') || document.body?.dataset.callActive === '1') { inactivity.poke(); return; } // live call on ANY route (mini bar) is activity
     inactivity.stop();
     try { sessionStorage.setItem('dovechek_inactivity_logout', String(Date.now())); } catch { /* private mode */ }
     await logout(); // ends the session server-side too, then fires dovechek:auth

@@ -1,5 +1,5 @@
 // DOVECHEK auth state — token + user in localStorage, Bearer on API calls.
-import { api, getUser, setToken, setUser, ApiError } from './api.js?v=20261223e';
+import { api, getUser, setToken, setUser, ApiError } from './api.js?v=20261223f';
 
 export function currentUser() { return getUser(); }
 export function isAuthed() { return !!localStorage.getItem('dovechek_token'); }

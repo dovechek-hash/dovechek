@@ -3,6 +3,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { db, usernameFor } = require('../db');
 const { requireAuth } = require('../auth');
+const push = require('../push');
 const router = express.Router();
 
 // TURN relay: your own private Metered relay when TURN_USERNAME and
@@ -64,6 +65,27 @@ function callView(c) {
     answeredAt: c.answered_at || null, endedAt: c.ended_at || null, outcome: c.outcome || null,
     durationSeconds: (c.answered_at && c.ended_at) ? Math.max(0, Math.round((Date.parse(c.ended_at) - Date.parse(c.answered_at)) / 1000)) : null };
 }
+// Push helpers (Dec 23, 2026): incoming call rings the callee's phone
+// even with the app closed (high priority, 60s TTL); missed call follows
+// if nobody answers. Never pushes the caller about their own call.
+function notifyIncomingCall(call) {
+  push.notifyUser(call.calleeId, {
+    title: 'Incoming ' + (call.kind === 'video' ? 'video ' : '') + 'call',
+    body: (call.callerUsername ? '@' + call.callerUsername : 'A DOVECHEK user') + ' is calling you',
+    data: { type: 'incoming_call', callId: call.id, kind: call.kind || 'audio',
+      username: call.callerUsername || '' },
+    priority: 'high', channelId: 'calls', collapseKey: 'call-' + call.id, ttlSeconds: 60,
+  });
+}
+function notifyMissedCall(c) {
+  const username = usernameFor(c.caller_id);
+  push.notifyUser(c.callee_id, {
+    title: 'Missed ' + (c.kind === 'video' ? 'video ' : '') + 'call',
+    body: username ? '@' + username + ' called you on DOVECHEK' : 'You missed a DOVECHEK call',
+    data: { type: 'missed_call', callId: c.id, kind: c.kind || 'audio', username: username || '' },
+    channelId: 'messages', collapseKey: 'missed-' + c.id, ttlSeconds: 86400,
+  });
+}
 // Ringing calls nobody answered within 90s become missed (lazy sweep on
 // read; no timer needed). Broadcast so a still-open caller screen ends.
 const RING_TIMEOUT_MS = 90 * 1000;
@@ -76,6 +98,7 @@ function sweepMissed(where, params) {
       .run(endedAt, new Date().toISOString(), c.id);
     const fresh = db.prepare('SELECT * FROM calls WHERE id=?').get(c.id);
     if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'call_update', call: callView(fresh) });
+    notifyMissedCall(c);
   }
   return stale.length;
 }
@@ -103,6 +126,7 @@ router.post('/calls', requireAuth, (req, res) => {
     .run(id, req.user.id, calleeId, kind || 'audio', 'ringing', now, now);
   const call = callView(db.prepare('SELECT * FROM calls WHERE id=?').get(id));
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'call_incoming', call });
+  notifyIncomingCall(call);
   res.status(201).json({ call });
 });
 
@@ -155,6 +179,9 @@ function transition(req, res, to, allowedFrom) {
   }
   const call = callView(db.prepare('SELECT * FROM calls WHERE id=?').get(c.id));
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'call_update', call });
+  // Caller hung up while it was still ringing: for the callee that is a
+  // missed call. (Callee declining is not — they saw it.)
+  if (to === 'ended' && c.status === 'ringing' && req.user.id === c.caller_id) notifyMissedCall(c);
   res.json({ call });
 }
 router.post('/calls/:id/accept', requireAuth, (req, res) => transition(req, res, 'active', ['ringing']));

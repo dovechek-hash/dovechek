@@ -1,12 +1,26 @@
 'use strict';
 const express = require('express');
 const crypto = require('crypto');
-const { db, publicUser } = require('../db');
+const { db, publicUser, usernameFor } = require('../db');
+const push = require('../push');
 const { requireAuth, requireNotRestricted } = require('../auth');
 const router = express.Router();
 
 function isMember(conversationId, userId) {
   return !!db.prepare('SELECT 1 FROM conversation_participants WHERE conversation_id=? AND user_id=?').get(conversationId, userId);
+}
+// Push the other participant (never the sender) about a new message.
+function notifyNewMessage(conversationId, senderId, preview) {
+  const other = db.prepare(`SELECT user_id FROM conversation_participants
+    WHERE conversation_id=? AND user_id<>? LIMIT 1`).get(conversationId, senderId);
+  if (!other) return;
+  const username = usernameFor(senderId);
+  push.notifyUser(other.user_id, {
+    title: username ? '@' + username : 'DOVECHEK',
+    body: String(preview || '').slice(0, 160),
+    data: { type: 'message', conversationId, username: username || '' },
+    channelId: 'messages', collapseKey: 'conv-' + conversationId, ttlSeconds: 86400,
+  });
 }
 function convoView(c, meId) {
   const other = db.prepare(`SELECT u.* FROM conversation_participants p JOIN users u ON u.id=p.user_id
@@ -76,6 +90,15 @@ function callEventView(c, meId) {
     durationSeconds: (c.answered_at && c.ended_at)
       ? Math.max(0, Math.round((Date.parse(c.ended_at) - Date.parse(c.answered_at)) / 1000)) : null };
 }
+function notifyMissedCall(c) {
+  const username = usernameFor(c.caller_id);
+  push.notifyUser(c.callee_id, {
+    title: 'Missed ' + (c.kind === 'video' ? 'video ' : '') + 'call',
+    body: username ? '@' + username + ' called you on DOVECHEK' : 'You missed a DOVECHEK call',
+    data: { type: 'missed_call', callId: c.id, kind: c.kind || 'audio', username: username || '' },
+    channelId: 'messages', collapseKey: 'missed-' + c.id, ttlSeconds: 86400,
+  });
+}
 function threadCallEvents(conversationId, meId, before, since) {
   const other = db.prepare(`SELECT user_id FROM conversation_participants
     WHERE conversation_id=? AND user_id<>? LIMIT 1`).get(conversationId, meId);
@@ -95,6 +118,7 @@ function threadCallEvents(conversationId, meId, before, since) {
       const fresh = db.prepare('SELECT * FROM calls WHERE id=?').get(c.id);
       global.__dovechekBroadcast({ type: 'call_update', call: callEventView(fresh, meId) });
     }
+    notifyMissedCall(c);
   }
   let sql = `SELECT * FROM calls
     WHERE ((caller_id=? AND callee_id=?) OR (caller_id=? AND callee_id=?))`;
@@ -141,6 +165,7 @@ router.post('/conversations/:id/messages', requireAuth, requireNotRestricted, (r
   db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(now, req.params.id);
   const msg = { id, conversationId: req.params.id, senderId: req.user.id, text: String(text), createdAt: now, readAt: null };
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'message', message: msg }, req.params.id);
+  notifyNewMessage(req.params.id, req.user.id, String(text));
   res.status(201).json({ message: msg });
 });
 
@@ -267,6 +292,7 @@ router.post('/conversations/:id/attachments', requireAuth, requireNotRestricted,
   db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(now, req.params.id);
   const msg = messageView(db.prepare('SELECT * FROM messages WHERE id=?').get(msgId));
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'message', message: msg }, req.params.id);
+  notifyNewMessage(req.params.id, req.user.id, caption || attachmentLabel(attId));
   res.status(201).json({ message: msg });
 });
 

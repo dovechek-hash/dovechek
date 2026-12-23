@@ -120,7 +120,10 @@ router.get('/calls/history', requireAuth, (req, res) => {
   const history = rows.map(c => {
     const outgoing = c.caller_id === req.user.id;
     const otherId = outgoing ? c.callee_id : c.caller_id;
-    const outcome = c.outcome || (c.status === 'active' ? 'ongoing' : c.status);
+    // Legacy rows (pre-history) may have null outcome: unanswered+ended =
+    // cancelled for caller, missed for callee; answered+ended = completed.
+    const outcome = c.outcome || (c.status === 'active' || c.status === 'ringing' ? 'ongoing'
+      : c.answered_at ? 'completed' : outgoing ? 'cancelled' : 'missed');
     return { id: c.id, otherUserId: otherId, otherUsername: usernameFor(otherId),
       direction: outgoing ? 'outgoing' : (outcome === 'missed' ? 'missed' : 'incoming'),
       outcome, kind: c.kind, startedAt: c.created_at, answeredAt: c.answered_at || null,

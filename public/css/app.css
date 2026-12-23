@@ -329,3 +329,7 @@ table.admin-table{width:100%;border-collapse:collapse;font-size:.92rem}
 .archive-tab:hover{border-color:var(--accent)}
 .archive-tab.active{background:var(--navy);color:#fff;border-color:var(--navy)}
 .archive-search{margin-bottom:10px}
+
+/* Call history rows (Dec 23, 2026) */
+.call-history-row{display:flex;gap:12px;align-items:center}
+.call-history-avatar{width:44px;height:44px;border-radius:50%;background:#f5e6c8;color:#8a5a12;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.1rem;flex:none}

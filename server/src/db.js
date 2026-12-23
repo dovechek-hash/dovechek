@@ -221,6 +221,14 @@ const _msgCols = db.prepare('PRAGMA table_info(messages)').all().map(c => c.name
 if (!_msgCols.includes('attachment_id')) db.exec('ALTER TABLE messages ADD COLUMN attachment_id TEXT');
 db.exec('CREATE INDEX IF NOT EXISTS idx_attachments_conv ON message_attachments(conversation_id, created_at)');
 
+// Read-receipts migration (Dec 23, 2026): messages.read_at is stamped when
+// the recipient opens the conversation (1:1 only — conversations are created
+// with exactly two participants). Null = not yet read. Old messages stay
+// null until the recipient next opens the thread. Run-on-start, no-op once
+// the column exists.
+if (!_msgCols.includes('read_at')) db.exec('ALTER TABLE messages ADD COLUMN read_at TEXT');
+db.exec('CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(conversation_id, sender_id, read_at)');
+
 function rowToReport(r) {
   if (!r) return null;
   const author = db.prepare('SELECT username FROM users WHERE id=?').get(r.author_id);

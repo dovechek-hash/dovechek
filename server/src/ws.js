@@ -42,7 +42,7 @@ function attach(server) {
   // live/report events go to everyone connected.
   global.__dovechekBroadcast = (payload, conversationId) => {
     try {
-      if (payload.type === 'message' && conversationId) {
+      if ((payload.type === 'message' || payload.type === 'messages_read') && conversationId) {
         const parts = db.prepare('SELECT user_id FROM conversation_participants WHERE conversation_id=?').all(conversationId);
         for (const p of parts) sendTo(p.user_id, payload);
         return;

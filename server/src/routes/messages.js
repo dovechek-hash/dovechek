@@ -13,7 +13,7 @@ function convoView(c, meId) {
     WHERE p.conversation_id=? AND p.user_id<>? LIMIT 1`).get(c.id, meId);
   const last = db.prepare('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1').get(c.id);
   return { id: c.id, otherUser: other ? publicUser(other) : null,
-    lastMessage: last ? { id: last.id, text: last.text, senderId: last.sender_id, createdAt: last.created_at } : null,
+    lastMessage: last ? { id: last.id, text: last.text || (last.attachment_id ? attachmentLabel(last.attachment_id) : ''), senderId: last.sender_id, createdAt: last.created_at } : null,
     updatedAt: c.updated_at };
 }
 
@@ -53,7 +53,7 @@ router.get('/conversations/:id/messages', requireAuth, (req, res) => {
   }
   rows.reverse();
   const convo = db.prepare('SELECT * FROM conversations WHERE id=?').get(req.params.id);
-  res.json({ messages: rows.map(m => ({ id: m.id, conversationId: m.conversation_id, senderId: m.sender_id, text: m.text, createdAt: m.created_at })),
+  res.json({ messages: rows.map(messageView),
     conversation: convo ? convoView(convo, req.user.id) : null });
 });
 
@@ -68,6 +68,152 @@ router.post('/conversations/:id/messages', requireAuth, requireNotRestricted, (r
   const msg = { id, conversationId: req.params.id, senderId: req.user.id, text: String(text), createdAt: now };
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'message', message: msg }, req.params.id);
   res.status(201).json({ message: msg });
+});
+
+
+// ---- File sharing + voice notes (Dec 23, 2026) ----
+// Bytes on persistent disk DATA_DIR/attachments; metadata in DB. Raw-body
+// upload (no multipart dependency): metadata via query string, caption via
+// X-Message-Text header (encodeURIComponent). Allowlist only — no
+// executables, scripts, HTML or SVG ever.
+const fs = require('fs');
+const path = require('path');
+const { dataDir } = require('../db');
+const ATTACH_DIR = path.join(dataDir, 'attachments');
+fs.mkdirSync(ATTACH_DIR, { recursive: true });
+const MB = 1024 * 1024;
+// ext -> [kind, canonical mime, capBytes]
+const ALLOW = {
+  jpg: ['photo', 'image/jpeg', 5 * MB], jpeg: ['photo', 'image/jpeg', 5 * MB],
+  png: ['photo', 'image/png', 5 * MB], gif: ['photo', 'image/gif', 5 * MB],
+  webp: ['photo', 'image/webp', 5 * MB],
+  mp4: ['video', 'video/mp4', 20 * MB], webm: ['video', 'video/webm', 20 * MB],
+  mov: ['video', 'video/quicktime', 20 * MB], '3gp': ['video', 'video/3gpp', 20 * MB],
+  mp3: ['audio', 'audio/mpeg', 20 * MB], m4a: ['audio', 'audio/mp4', 20 * MB],
+  ogg: ['audio', 'audio/ogg', 20 * MB], wav: ['audio', 'audio/wav', 20 * MB],
+  opus: ['audio', 'audio/opus', 20 * MB], aac: ['audio', 'audio/aac', 20 * MB],
+  pdf: ['document', 'application/pdf', 20 * MB],
+  txt: ['document', 'text/plain', 20 * MB],
+  doc: ['document', 'application/msword', 20 * MB],
+  docx: ['document', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 20 * MB],
+  xls: ['document', 'application/vnd.ms-excel', 20 * MB],
+  xlsx: ['document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 20 * MB],
+  ppt: ['document', 'application/vnd.ms-powerpoint', 20 * MB],
+  pptx: ['document', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 20 * MB],
+  zip: ['document', 'application/zip', 20 * MB],
+};
+// Voice notes arrive as webm/opus (Chrome/Android) or mp4/m4a (Safari).
+const VOICE_MIME = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav' };
+function sanitizeName(name) {
+  return String(name || 'file').replace(/[\\/\0-\x1f\x7f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 120) || 'file';
+}
+function sniffOk(ext, buf) {
+  const hex = (a, b) => buf.subarray(a, b).toString('hex');
+  const ascii = (a, b) => buf.subarray(a, b).toString('latin1');
+  switch (ext) {
+    case 'jpg': case 'jpeg': return hex(0, 3) === 'ffd8ff';
+    case 'png': return hex(0, 8) === '89504e470d0a1a0a';
+    case 'gif': return ascii(0, 4) === 'GIF8';
+    case 'webp': return ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP';
+    case 'pdf': return ascii(0, 5) === '%PDF-';
+    case 'zip': case 'docx': case 'xlsx': case 'pptx': return hex(0, 4) === '504b0304';
+    case 'doc': case 'xls': case 'ppt': return hex(0, 8) === 'd0cf11e0a1b11ae1';
+    case 'mp4': case 'mov': case 'm4a': case '3gp': return ascii(4, 8) === 'ftyp';
+    case 'webm': return hex(0, 4) === '1a45dfa3';
+    case 'ogg': case 'opus': return ascii(0, 4) === 'OggS';
+    case 'wav': return ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE';
+    case 'mp3': return ascii(0, 3) === 'ID3' || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+    case 'aac': return buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0;
+    case 'txt': return !buf.subarray(0, 4096).includes(0);
+    default: return false;
+  }
+}
+function attachmentView(a) {
+  if (!a) return null;
+  return { id: a.id, kind: a.kind, mime: a.mime, size: a.size, name: a.original_name,
+    durationSeconds: a.duration_seconds, url: `/api/attachments/${a.id}` };
+}
+function messageView(m) {
+  const att = m.attachment_id
+    ? db.prepare('SELECT * FROM message_attachments WHERE id=?').get(m.attachment_id) : null;
+  return { id: m.id, conversationId: m.conversation_id, senderId: m.sender_id,
+    text: m.text, createdAt: m.created_at, attachment: attachmentView(att) };
+}
+const KIND_LABEL = { photo: '📷 Photo', video: '🎥 Video', audio: '🎵 Audio', voice: '🎤 Voice note', document: '📄 Document' };
+
+function attachmentLabel(attId) {
+  const a = db.prepare('SELECT kind, original_name FROM message_attachments WHERE id=?').get(attId);
+  if (!a) return '📎 Attachment';
+  return a.kind === 'document' ? '📄 ' + a.original_name : (KIND_LABEL[a.kind] || '📎 Attachment');
+}
+router.post('/conversations/:id/attachments', requireAuth, requireNotRestricted,
+  express.raw({ type: () => true, limit: '21mb' }), (req, res) => {
+  if (!isMember(req.params.id, req.user.id)) return res.status(403).json({ error: 'forbidden' });
+  const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  if (!buf.length) return res.status(400).json({ error: 'empty_file', detail: 'No file was received.' });
+  const voice = req.query.voice === '1';
+  let name = sanitizeName(req.query.filename);
+  let ext = (name.split('.').pop() || '').toLowerCase();
+  if (voice) {
+    const declared = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    ext = VOICE_MIME[declared] || ext;
+    if (!name.includes('.')) name = 'voice-note.' + ext;
+  }
+  const rule = ALLOW[ext];
+  if (!rule) return res.status(415).json({ error: 'file_type_not_allowed', detail: 'That file type is not allowed on DOVECHEK.' });
+  const [baseKind, mime, cap] = rule;
+  const kind = voice ? 'voice' : baseKind;
+  if (voice && baseKind !== 'audio' && ext !== 'webm') return res.status(415).json({ error: 'file_type_not_allowed', detail: 'Voice notes must be audio.' });
+  if (buf.length > cap) return res.status(413).json({ error: 'file_too_large',
+    detail: `${kind === 'photo' ? 'Photos' : 'Files'} must be under ${Math.round(cap / MB)} MB.` });
+  if (!sniffOk(ext, buf)) return res.status(415).json({ error: 'file_type_mismatch', detail: 'The file contents do not match its type.' });
+  let duration = parseFloat(req.query.duration);
+  if (!isFinite(duration) || duration < 0) duration = null;
+  if (voice && duration != null && duration > 125) return res.status(413).json({ error: 'voice_too_long', detail: 'Voice notes are limited to 2 minutes.' });
+  let caption = '';
+  try { caption = decodeURIComponent(String(req.headers['x-message-text'] || '')).slice(0, 2000); } catch { caption = ''; }
+  const attId = crypto.randomUUID(), msgId = crypto.randomUUID(), now = new Date().toISOString();
+  const stored = attId + '.' + ext;
+  try { fs.writeFileSync(path.join(ATTACH_DIR, stored), buf); }
+  catch (e) { console.error('[attachments] write failed', e); return res.status(500).json({ error: 'storage_failed', detail: 'The file could not be saved. Try again.' }); }
+  db.prepare(`INSERT INTO message_attachments (id,conversation_id,sender_id,kind,mime,size,original_name,stored_name,duration_seconds,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(attId, req.params.id, req.user.id, kind, voice && ext === 'webm' ? 'audio/webm' : mime,
+    buf.length, name, stored, (kind === 'audio' || kind === 'voice') ? duration : null, now);
+  db.prepare('INSERT INTO messages (id,conversation_id,sender_id,text,created_at,attachment_id) VALUES (?,?,?,?,?,?)')
+    .run(msgId, req.params.id, req.user.id, caption, now, attId);
+  db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(now, req.params.id);
+  const msg = messageView(db.prepare('SELECT * FROM messages WHERE id=?').get(msgId));
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'message', message: msg }, req.params.id);
+  res.status(201).json({ message: msg });
+});
+
+router.get('/attachments/:id', requireAuth, (req, res) => {
+  const a = db.prepare('SELECT * FROM message_attachments WHERE id=?').get(req.params.id);
+  if (!a) return res.status(404).json({ error: 'not_found' });
+  if (!isMember(a.conversation_id, req.user.id)) return res.status(403).json({ error: 'forbidden' });
+  const file = path.join(ATTACH_DIR, a.stored_name);
+  let stat; try { stat = fs.statSync(file); } catch { return res.status(404).json({ error: 'not_found' }); }
+  const inline = ['photo', 'video', 'audio', 'voice'].includes(a.kind) || a.mime === 'application/pdf';
+  res.setHeader('Content-Type', a.mime);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${a.original_name.replace(/"/g, '')}"`);
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+  if (range && (range[1] || range[2])) {
+    let start = range[1] ? parseInt(range[1], 10) : 0;
+    let end = range[2] ? parseInt(range[2], 10) : stat.size - 1;
+    if (!range[1]) { start = Math.max(0, stat.size - parseInt(range[2], 10)); end = stat.size - 1; }
+    if (start > end || start >= stat.size) { res.setHeader('Content-Range', `bytes */${stat.size}`); return res.status(416).end(); }
+    end = Math.min(end, stat.size - 1);
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Length', end - start + 1);
+    return fs.createReadStream(file, { start, end }).pipe(res);
+  }
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Length', stat.size);
+  fs.createReadStream(file).pipe(res);
 });
 
 module.exports = router;

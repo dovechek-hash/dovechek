@@ -12,9 +12,29 @@ function convoView(c, meId) {
   const other = db.prepare(`SELECT u.* FROM conversation_participants p JOIN users u ON u.id=p.user_id
     WHERE p.conversation_id=? AND p.user_id<>? LIMIT 1`).get(c.id, meId);
   const last = db.prepare('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1').get(c.id);
+  const unread = db.prepare(`SELECT COUNT(*) n FROM messages
+    WHERE conversation_id=? AND sender_id<>? AND read_at IS NULL`).get(c.id, meId).n;
   return { id: c.id, otherUser: other ? publicUser(other) : null,
-    lastMessage: last ? { id: last.id, text: last.text || (last.attachment_id ? attachmentLabel(last.attachment_id) : ''), senderId: last.sender_id, createdAt: last.created_at } : null,
+    lastMessage: last ? { id: last.id, text: last.text || (last.attachment_id ? attachmentLabel(last.attachment_id) : ''), senderId: last.sender_id, createdAt: last.created_at, readAt: last.read_at || null } : null,
+    unreadCount: unread,
     updatedAt: c.updated_at };
+}
+
+// Read receipts (Dec 23, 2026): stamp read_at on every message in the
+// conversation NOT sent by the reader. Only ever called after isMember().
+// Broadcasts to participants so the sender's ticks turn blue live (polling
+// is the fallback). Returns { readAt, marked } — marked 0 = nothing new.
+function markRead(conversationId, readerId) {
+  const now = new Date().toISOString();
+  const r = db.prepare(`UPDATE messages SET read_at=?
+    WHERE conversation_id=? AND sender_id<>? AND read_at IS NULL`)
+    .run(now, conversationId, readerId);
+  const marked = Number(r.changes || 0);
+  if (marked && global.__dovechekBroadcast) {
+    global.__dovechekBroadcast(
+      { type: 'messages_read', conversationId, readerId, readAt: now }, conversationId);
+  }
+  return { readAt: now, marked };
 }
 
 router.get('/conversations', requireAuth, (req, res) => {
@@ -43,6 +63,11 @@ router.post('/conversations', requireAuth, requireNotRestricted, (req, res) => {
 
 router.get('/conversations/:id/messages', requireAuth, (req, res) => {
   if (!isMember(req.params.id, req.user.id)) return res.status(403).json({ error: 'forbidden' });
+  // Opening/fetching the thread = read. Only the recipient's incoming
+  // messages are stamped (sender_id<>reader inside markRead), so the
+  // sender fetching their own thread never marks their messages read.
+  // Paginated history fetches (?before=) do not mark.
+  if (!req.query.before) markRead(req.params.id, req.user.id);
   const limit = Math.min(Math.max(parseInt(req.query.limit || '50', 10) || 50, 1), 100);
   let rows;
   if (req.query.before) {
@@ -65,9 +90,17 @@ router.post('/conversations/:id/messages', requireAuth, requireNotRestricted, (r
   db.prepare('INSERT INTO messages (id,conversation_id,sender_id,text,created_at) VALUES (?,?,?,?,?)')
     .run(id, req.params.id, req.user.id, String(text), now);
   db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(now, req.params.id);
-  const msg = { id, conversationId: req.params.id, senderId: req.user.id, text: String(text), createdAt: now };
+  const msg = { id, conversationId: req.params.id, senderId: req.user.id, text: String(text), createdAt: now, readAt: null };
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'message', message: msg }, req.params.id);
   res.status(201).json({ message: msg });
+});
+
+// Explicit mark-read (the GET above already piggybacks it; this is for
+// clients that want to mark without refetching). Participants only.
+router.post('/conversations/:id/read', requireAuth, (req, res) => {
+  if (!isMember(req.params.id, req.user.id)) return res.status(403).json({ error: 'forbidden' });
+  const { readAt, marked } = markRead(req.params.id, req.user.id);
+  res.json({ ok: true, conversationId: req.params.id, readAt, marked });
 });
 
 
@@ -137,7 +170,8 @@ function messageView(m) {
   const att = m.attachment_id
     ? db.prepare('SELECT * FROM message_attachments WHERE id=?').get(m.attachment_id) : null;
   return { id: m.id, conversationId: m.conversation_id, senderId: m.sender_id,
-    text: m.text, createdAt: m.created_at, attachment: attachmentView(att) };
+    text: m.text, createdAt: m.created_at, readAt: m.read_at || null,
+    attachment: attachmentView(att) };
 }
 const KIND_LABEL = { photo: '📷 Photo', video: '🎥 Video', audio: '🎵 Audio', voice: '🎤 Voice note', document: '📄 Document' };
 

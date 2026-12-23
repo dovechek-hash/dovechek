@@ -10,11 +10,12 @@
 // SAME peer connection (no duplicate PC, no re-dial).
 // Contract rules honoured: queue ICE candidates arriving before the remote
 // description is set; show "connected" ONLY on connectionstatechange === "connected".
-import { api } from '../api.js?v=20261223h';
-import { currentUser, friendlyError } from '../auth.js?v=20261223h';
-import { onWsMessage, wsSend } from '../ws.js?v=20261223h';
-import { toast } from '../app.js?v=20261223h';
-import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261223h';
+import { api } from '../api.js?v=20261223i';
+import { currentUser, friendlyError } from '../auth.js?v=20261223i';
+import { onWsMessage, wsSend } from '../ws.js?v=20261223i';
+import { toast } from '../app.js?v=20261223i';
+import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261223i';
+import { startOngoingCallNotification, stopOngoingCallNotification } from '../push.js?v=20261223i';
 
 // ---- Global active-call state (survives route changes) ----
 const S = {
@@ -98,6 +99,14 @@ window.addEventListener('hashchange', () => {
   }
 });
 
+// End tapped on the Android ongoing-call notification.
+window.addEventListener('dovechek:call-end-requested', async (e) => {
+  const callId = e && e.detail && e.detail.callId;
+  if (!S.active || (callId && callId !== S.callId)) return;
+  try { await api(`/api/calls/${encodeURIComponent(S.callId)}/end`, { method: 'POST' }); } catch { /* ignore */ }
+  endCall('Call ended.');
+});
+
 function setStatus(text, cls, detail) {
   S.statusText = text; S.statusCls = cls || '';
   if (detail !== undefined) S.detailText = detail;
@@ -109,8 +118,10 @@ function elapsedText() {
   return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
 }
 function startTimer() {
-  if (S.timerInt) return;
   if (!S.connectedAt) S.connectedAt = Date.now();
+  // Android: ongoing-call notification over other apps while connected.
+  startOngoingCallNotification({ username: S.otherUsername, callId: S.callId, kind: S.kind, startedAt: S.connectedAt });
+  if (S.timerInt) return;
   S.timerInt = setInterval(syncUi, 1000);
 }
 function diagText() {
@@ -170,6 +181,7 @@ function syncUi() {
 
 function cleanupCall() {
   S.ended = true; S.active = false; S.phase = 'ended';
+  stopOngoingCallNotification();
   stopTones();
   clearInterval(S.pollTimer); S.pollTimer = null;
   clearInterval(S.timerInt); S.timerInt = null; S.connectedAt = null;

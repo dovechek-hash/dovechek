@@ -1,8 +1,8 @@
 // Messaging UI: conversation list + thread, WS realtime with REST polling fallback.
-import { api, esc, timeAgo, getToken } from '../api.js?v=20261223h';
-import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223h';
-import { onWsMessage } from '../ws.js?v=20261223h';
-import { toast } from '../app.js?v=20261223h';
+import { api, esc, timeAgo, getToken } from '../api.js?v=20261223i';
+import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223i';
+import { onWsMessage } from '../ws.js?v=20261223i';
+import { toast } from '../app.js?v=20261223i';
 
 export async function renderMessages(el, initialTab) {
   if (!isAuthed()) {

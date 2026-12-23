@@ -172,8 +172,13 @@ const _callCols = db.prepare('PRAGMA table_info(calls)').all().map(c => c.name);
 for (const [col, def] of [['answered_at','TEXT'],['ended_at','TEXT'],['outcome','TEXT'],['missed_seen','INTEGER NOT NULL DEFAULT 0']]) {
   if (!_callCols.includes(col)) db.exec(`ALTER TABLE calls ADD COLUMN ${col} ${def}`);
 }
-db.exec("UPDATE calls SET outcome='completed' WHERE outcome IS NULL AND status='ended'");
+// Only answered calls are 'completed'. Unanswered legacy rows keep null
+// outcome; history maps them cancelled (caller) / missed (callee).
+db.exec("UPDATE calls SET outcome='completed' WHERE outcome IS NULL AND status='ended' AND answered_at IS NOT NULL");
 db.exec("UPDATE calls SET outcome='declined' WHERE outcome IS NULL AND status='declined'");
+// Repair Dec 23 first backfill, which marked every ended legacy row
+// 'completed' even when never answered (no lifecycle stamps).
+db.exec("UPDATE calls SET outcome=NULL WHERE outcome='completed' AND answered_at IS NULL AND ended_at IS NULL");
 db.exec('CREATE INDEX IF NOT EXISTS idx_calls_caller ON calls(caller_id, created_at DESC)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_calls_callee ON calls(callee_id, created_at DESC)');
 

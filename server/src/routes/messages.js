@@ -61,6 +61,50 @@ router.post('/conversations', requireAuth, requireNotRestricted, (req, res) => {
   res.json({ conversation: convoView(db.prepare('SELECT * FROM conversations WHERE id=?').get(id), req.user.id) });
 });
 
+// In-thread call events (Dec 23, 2026): calls between the two participants
+// shown as cards inside the conversation, alongside the general Call
+// history tab (unchanged). Legacy rows resolve outcome the same way the
+// history endpoint does. Call events never touch messages.read_at/unread.
+function callEventView(c, meId) {
+  const outgoing = c.caller_id === meId;
+  const outcome = c.outcome || (c.status === 'active' || c.status === 'ringing' ? 'ongoing'
+    : c.answered_at ? 'completed' : outgoing ? 'cancelled' : 'missed');
+  return { id: c.id, callerId: c.caller_id, calleeId: c.callee_id, kind: c.kind || 'audio',
+    status: c.status, outcome,
+    direction: outgoing ? 'outgoing' : (outcome === 'missed' ? 'missed' : 'incoming'),
+    startedAt: c.created_at, answeredAt: c.answered_at || null, endedAt: c.ended_at || null,
+    durationSeconds: (c.answered_at && c.ended_at)
+      ? Math.max(0, Math.round((Date.parse(c.ended_at) - Date.parse(c.answered_at)) / 1000)) : null };
+}
+function threadCallEvents(conversationId, meId, before, since) {
+  const other = db.prepare(`SELECT user_id FROM conversation_participants
+    WHERE conversation_id=? AND user_id<>? LIMIT 1`).get(conversationId, meId);
+  if (!other) return [];
+  const otherId = other.user_id;
+  // Ringing >90s nobody answered = missed (same lazy sweep as calls route,
+  // scoped to this pair) so the card appears even if history never opened.
+  const cutoff = new Date(Date.now() - 90 * 1000).toISOString();
+  const stale = db.prepare(`SELECT * FROM calls WHERE status='ringing' AND created_at<?
+    AND ((caller_id=? AND callee_id=?) OR (caller_id=? AND callee_id=?))`)
+    .all(cutoff, meId, otherId, otherId, meId);
+  for (const c of stale) {
+    const endedAt = new Date(Date.parse(c.created_at) + 90 * 1000).toISOString();
+    db.prepare("UPDATE calls SET status='missed', outcome='missed', ended_at=?, updated_at=? WHERE id=? AND status='ringing'")
+      .run(endedAt, new Date().toISOString(), c.id);
+    if (global.__dovechekBroadcast) {
+      const fresh = db.prepare('SELECT * FROM calls WHERE id=?').get(c.id);
+      global.__dovechekBroadcast({ type: 'call_update', call: callEventView(fresh, meId) });
+    }
+  }
+  let sql = `SELECT * FROM calls
+    WHERE ((caller_id=? AND callee_id=?) OR (caller_id=? AND callee_id=?))`;
+  const params = [meId, otherId, otherId, meId];
+  if (before) { sql += ' AND created_at<?'; params.push(before); }
+  if (since) { sql += ' AND created_at>=?'; params.push(since); }
+  sql += ' ORDER BY created_at DESC LIMIT 100';
+  return db.prepare(sql).all(...params).reverse().map(c => callEventView(c, meId));
+}
+
 router.get('/conversations/:id/messages', requireAuth, (req, res) => {
   if (!isMember(req.params.id, req.user.id)) return res.status(403).json({ error: 'forbidden' });
   // Opening/fetching the thread = read. Only the recipient's incoming
@@ -77,8 +121,13 @@ router.get('/conversations/:id/messages', requireAuth, (req, res) => {
     rows = db.prepare('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT ?').all(req.params.id, limit);
   }
   rows.reverse();
+  // Call cards only for the window on screen: when the message page is
+  // full, calls older than the oldest shown message stay out (they are
+  // still in general Call history); otherwise show the pair's calls.
+  const since = rows.length >= limit ? rows[0].created_at : null;
+  const callEvents = threadCallEvents(req.params.id, req.user.id, req.query.before || null, since);
   const convo = db.prepare('SELECT * FROM conversations WHERE id=?').get(req.params.id);
-  res.json({ messages: rows.map(messageView),
+  res.json({ messages: rows.map(messageView), callEvents,
     conversation: convo ? convoView(convo, req.user.id) : null });
 });
 

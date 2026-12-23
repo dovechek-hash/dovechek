@@ -360,3 +360,18 @@ table.admin-table{width:100%;border-collapse:collapse;font-size:.92rem}
 .voice-bar{display:flex;gap:8px;align-items:center;margin-top:12px;padding:10px;border:1px solid #fecaca;background:#fef2f2;border-radius:14px;flex-wrap:wrap}
 .voice-dot{width:12px;height:12px;border-radius:50%;background:#dc2626;animation:voice-pulse 1s infinite}
 @keyframes voice-pulse{50%{opacity:.35}}
+
+/* Persistent mini call bar + video PiP: shown on every route while a call
+   is ringing/connected, so reading news etc. never drops the call. */
+.mini-call-bar{position:fixed;left:10px;right:10px;bottom:76px;z-index:900;display:flex;align-items:center;gap:8px;background:#10233F;color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:18px;padding:8px 10px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.mini-call-bar.hidden{display:none}
+.mini-call-main{flex:1;display:flex;align-items:center;gap:10px;background:none;border:none;color:#fff;text-align:left;cursor:pointer;padding:4px;min-width:0}
+.mini-call-dot{width:10px;height:10px;border-radius:50%;background:#22c55e;flex:none;animation:incomingPulse 1.6s ease-out infinite}
+.mini-call-text{display:flex;flex-direction:column;min-width:0}
+.mini-call-text strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini-call-text small{color:#c7d3e4}
+.mini-call-btn{width:44px;height:44px;border-radius:50%;border:none;background:#232f42;color:#fff;font-size:1.05rem;cursor:pointer;flex:none}
+.mini-call-btn.off{opacity:.5}
+.mini-call-btn.end{background:#e11d48;transform:rotate(135deg)}
+.call-pip{position:fixed;right:12px;bottom:140px;width:104px;aspect-ratio:3/4;object-fit:cover;background:#0a1830;border:2px solid rgba(255,255,255,.7);border-radius:14px;z-index:901;box-shadow:0 8px 24px rgba(0,0,0,.5);cursor:pointer}
+.call-pip.hidden{display:none}

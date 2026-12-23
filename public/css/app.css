@@ -400,3 +400,9 @@ button.call-event:disabled{opacity:.6}
 .call-event-meta strong{font-size:.96rem}
 .call-event-meta small{color:var(--muted)}
 .call-event-time{font-size:.72rem}
+
+/* Full-screen image viewer (Dec 23, 2026): fit-to-screen, pinch/double-tap zoom */
+body.img-viewer-open{overflow:hidden}
+.img-viewer{position:fixed;inset:0;z-index:2000;background:#000;touch-action:none;overscroll-behavior:contain}
+.img-viewer-img{position:absolute;left:50%;top:50%;max-width:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;will-change:transform}
+.img-viewer-close{position:absolute;top:max(12px,env(safe-area-inset-top));right:14px;z-index:2;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:26px;line-height:1;cursor:pointer}

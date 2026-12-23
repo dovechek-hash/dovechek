@@ -219,6 +219,7 @@ input,select,textarea{font-family:inherit;font-size:1rem;color:var(--ink)}
 .call-avatar svg{width:52%;height:52%}
 .call-avatar span{position:absolute;bottom:12%;font-size:1.1rem;font-weight:800;color:#8a5f1d}
 .call-videos{position:relative;width:100%}
+.call-remote-video::-webkit-media-controls,.call-local-video::-webkit-media-controls,.call-pip::-webkit-media-controls{display:none!important}
 .call-remote-video{display:block;width:100%;max-height:56vh;aspect-ratio:3/4;background:#0a1830;border-radius:18px;object-fit:cover}
 .call-local-video{position:absolute;right:12px;bottom:12px;width:27%;max-width:130px;aspect-ratio:3/4;background:#0a1830;border:2px solid rgba(255,255,255,.65);border-radius:12px;object-fit:cover;box-shadow:0 6px 18px rgba(0,0,0,.45)}
 .call-detail{color:#c7d3e4;margin:0 0 12px}

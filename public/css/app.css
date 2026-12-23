@@ -337,3 +337,8 @@ table.admin-table{width:100%;border-collapse:collapse;font-size:.92rem}
 .call-back-btn{width:46px;height:46px;border-radius:50%;border:1px solid var(--border,#ddd);background:var(--surface,#fff);font-size:1.15rem;cursor:pointer;flex:none;align-self:center}
 .call-back-btn:active{transform:scale(.96)}
 .call-back-btn:disabled{opacity:.5}
+
+.msg-tabs{display:flex;gap:8px;margin:6px 0 14px}
+.msg-tab{flex:1;padding:11px 8px;border-radius:999px;border:1px solid var(--border,#ddd);background:var(--surface,#fff);font-weight:700;cursor:pointer;color:inherit}
+.msg-tab.active{background:var(--brand,#0b2a4a);color:#fff;border-color:transparent}
+.msg-tab .badge{margin-left:4px}

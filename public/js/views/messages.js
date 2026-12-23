@@ -1,8 +1,8 @@
 // Messaging UI: conversation list + thread, WS realtime with REST polling fallback.
-import { api, esc, timeAgo } from '../api.js?v=20261223d';
-import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223d';
-import { onWsMessage } from '../ws.js?v=20261223d';
-import { toast } from '../app.js?v=20261223d';
+import { api, esc, timeAgo, getToken } from '../api.js?v=20261223e';
+import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223e';
+import { onWsMessage } from '../ws.js?v=20261223e';
+import { toast } from '../app.js?v=20261223e';
 
 export async function renderMessages(el, initialTab) {
   if (!isAuthed()) {
@@ -133,8 +133,19 @@ export async function renderConversation(el, convId) {
     <div class="card" style="margin-top:12px">
       <h2 id="conv-title">Conversation</h2>
       <div class="msg-list" id="msg-list"><p class="muted">Loading messages…</p></div>
+      <div id="upload-status" class="upload-status hidden"></div>
+      <div id="voice-bar" class="voice-bar hidden">
+        <span class="voice-dot"></span><span id="voice-timer">0:00</span>
+        <span class="muted">Recording voice note…</span>
+        <button class="btn btn-outline btn-sm" type="button" id="voice-cancel">Cancel</button>
+        <button class="btn btn-primary btn-sm" type="button" id="voice-send">Send</button>
+      </div>
       <form class="composer" id="msg-form">
+        <button class="composer-icon" type="button" id="attach-btn" title="Attach photo, video, document or audio" aria-label="Attach file">📎</button>
+        <input type="file" id="attach-input" class="hidden"
+          accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,video/3gpp,audio/*,.pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip">
         <input id="msg-input" placeholder="Write a message…" maxlength="2000" autocomplete="off">
+        <button class="composer-icon" type="button" id="mic-btn" title="Record a voice note" aria-label="Record voice note">🎤</button>
         <button class="btn btn-primary" type="submit">Send</button>
       </form>
       <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
@@ -144,6 +155,49 @@ export async function renderConversation(el, convId) {
     </div>`;
   const list = el.querySelector('#msg-list');
   let otherUserId = null;
+  let lastSignature = '';
+  const blobUrls = new Map(); // attachmentId -> objectURL (auth-fetched)
+
+  async function attachmentUrl(att) {
+    if (blobUrls.has(att.id)) return blobUrls.get(att.id);
+    const res = await fetch(att.url, { headers: { Authorization: 'Bearer ' + getToken() } });
+    if (!res.ok) throw new Error('download failed');
+    const url = URL.createObjectURL(await res.blob());
+    blobUrls.set(att.id, url);
+    return url;
+  }
+  const fmtSize = (n) => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  const fmtDur = (s) => s == null ? '' : ' ' + Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+  function attachmentHtml(att) {
+    if (!att) return '';
+    if (att.kind === 'photo') return `<img class="msg-photo" data-att="${esc(att.id)}" alt="Photo" loading="lazy">`;
+    if (att.kind === 'video') return `<video class="msg-video" data-att="${esc(att.id)}" controls playsinline preload="metadata"></video>`;
+    if (att.kind === 'audio' || att.kind === 'voice')
+      return `<div class="msg-audio"><span>${att.kind === 'voice' ? '🎤 Voice note' : '🎵 ' + esc(att.name)}${fmtDur(att.durationSeconds)}</span><audio data-att="${esc(att.id)}" controls preload="metadata"></audio></div>`;
+    return `<button type="button" class="msg-file" data-att="${esc(att.id)}">
+      <span class="msg-file-icon">${att.mime === 'application/pdf' ? '📕' : '📄'}</span>
+      <span class="msg-file-meta"><strong>${esc(att.name)}</strong><small>${fmtSize(att.size)} · Tap to open</small></span></button>`;
+  }
+  async function hydrateAttachments(msgs) {
+    const byId = new Map(msgs.filter(m => m.attachment).map(m => [m.attachment.id, m.attachment]));
+    for (const node of list.querySelectorAll('[data-att]')) {
+      const att = byId.get(node.dataset.att);
+      if (!att) continue;
+      try {
+        const url = await attachmentUrl(att);
+        if (node.tagName === 'IMG' || node.tagName === 'VIDEO' || node.tagName === 'AUDIO') {
+          if (node.src !== url) node.src = url;
+          if (node.tagName === 'IMG') node.onclick = () => window.open(url, '_blank');
+        } else {
+          node.onclick = () => {
+            const a = document.createElement('a');
+            a.href = url; a.download = att.name; a.target = '_blank'; a.rel = 'noopener';
+            document.body.appendChild(a); a.click(); a.remove();
+          };
+        }
+      } catch { /* leave placeholder; next poll retries */ }
+    }
+  }
 
   async function loadMessages() {
     try {
@@ -154,19 +208,22 @@ export async function renderConversation(el, convId) {
         otherUserId = other.id;
         el.querySelector('#conv-title').textContent = other.username ? '@' + other.username : 'Conversation';
       }
+      const signature = msgs.map(m => m.id).join(',');
+      if (signature === lastSignature) return; // don't interrupt audio/video playback on poll
+      lastSignature = signature;
       if (!msgs.length) { list.innerHTML = '<p class="muted">No messages yet — say hello.</p>'; return; }
       list.innerHTML = msgs.map(m => {
         const mine = m.senderId === me.id || m.sender?.id === me.id;
-        return `<div class="msg-bubble ${mine ? 'me' : 'them'}">${esc(m.text)}<div class="msg-time">${timeAgo(m.createdAt)}</div></div>`;
+        return `<div class="msg-bubble ${mine ? 'me' : 'them'}">${attachmentHtml(m.attachment)}${m.text ? `<div>${esc(m.text)}</div>` : ''}<div class="msg-time">${timeAgo(m.createdAt)}</div></div>`;
       }).join('');
       list.scrollTop = list.scrollHeight;
+      hydrateAttachments(msgs);
     } catch (err) {
-      list.innerHTML = `<p class="muted">Messages could not be loaded. ${esc(friendlyError(err))}</p>`;
+      if (!lastSignature) list.innerHTML = `<p class="muted">Messages could not be loaded. ${esc(friendlyError(err))}</p>`;
     }
   }
   await loadMessages();
 
-  // Realtime via WS; poll every 10s as a fallback.
   const off = onWsMessage((d) => {
     if ((d.type === 'message' || d.type === 'message.new') && (d.conversationId === convId || d.message?.conversationId === convId)) loadMessages();
   });
@@ -183,6 +240,122 @@ export async function renderConversation(el, convId) {
       await loadMessages();
     } catch (err) { toast(friendlyError(err)); input.value = text; }
   });
+
+  // ---- Uploads (XHR for progress) ----
+  const statusBox = el.querySelector('#upload-status');
+  function uploadFile(blob, filename, { voice = false, duration = null, caption = '' } = {}) {
+    return new Promise((resolve, reject) => {
+      const q = new URLSearchParams({ filename });
+      if (voice) q.set('voice', '1');
+      if (duration != null) q.set('duration', String(duration));
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/conversations/${encodeURIComponent(convId)}/attachments?${q}`);
+      xhr.setRequestHeader('Authorization', 'Bearer ' + getToken());
+      xhr.setRequestHeader('Content-Type', blob.type || 'application/octet-stream');
+      if (caption) xhr.setRequestHeader('X-Message-Text', encodeURIComponent(caption));
+      statusBox.classList.remove('hidden');
+      statusBox.innerHTML = `Sending ${esc(filename)}… <span id="up-pct">0%</span>
+        <div class="upload-track"><div class="upload-fill" id="up-fill" style="width:0%"></div></div>`;
+      xhr.upload.onprogress = (e) => {
+        if (!e.lengthComputable) return;
+        const pct = Math.round(e.loaded / e.total * 100);
+        const p = statusBox.querySelector('#up-pct'), f = statusBox.querySelector('#up-fill');
+        if (p) p.textContent = pct + '%'; if (f) f.style.width = pct + '%';
+      };
+      xhr.onload = () => {
+        statusBox.classList.add('hidden');
+        let data = null; try { data = JSON.parse(xhr.responseText); } catch {}
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error(data?.detail || 'Upload failed. Please try again.'));
+      };
+      xhr.onerror = () => { statusBox.classList.add('hidden'); reject(new Error('Upload failed — check your connection and try again.')); };
+      xhr.send(blob);
+    });
+  }
+  async function shrinkPhoto(file) {
+    try {
+      const bmp = await createImageBitmap(file);
+      const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      if (scale >= 1 && file.size <= 5 * 1024 * 1024) return file;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
+      canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.82));
+      return blob ? new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
+    } catch { return file; }
+  }
+  const attachInput = el.querySelector('#attach-input');
+  el.querySelector('#attach-btn').addEventListener('click', () => attachInput.click());
+  attachInput.addEventListener('change', async () => {
+    let file = attachInput.files?.[0];
+    attachInput.value = '';
+    if (!file) return;
+    const caption = el.querySelector('#msg-input').value.trim();
+    try {
+      if (file.type.startsWith('image/')) file = await shrinkPhoto(file);
+      const isPhoto = file.type.startsWith('image/');
+      const cap = isPhoto ? 5 * 1024 * 1024 : 20 * 1024 * 1024;
+      if (file.size > cap) { toast(isPhoto ? 'Photos must be under 5 MB.' : 'Files must be under 20 MB.'); return; }
+      let duration = null;
+      if (file.type.startsWith('audio/') || file.type.startsWith('video/')) {
+        duration = await new Promise((resolve) => {
+          const media = document.createElement(file.type.startsWith('video/') ? 'video' : 'audio');
+          media.preload = 'metadata';
+          media.onloadedmetadata = () => { URL.revokeObjectURL(media.src); resolve(isFinite(media.duration) ? media.duration : null); };
+          media.onerror = () => resolve(null);
+          media.src = URL.createObjectURL(file);
+        });
+      }
+      await uploadFile(file, file.name, { duration, caption });
+      el.querySelector('#msg-input').value = '';
+      await loadMessages();
+    } catch (err) { toast(err.message || 'Upload failed. Please try again.'); }
+  });
+
+  // ---- Voice notes ----
+  let recorder = null, recChunks = [], recStart = 0, recTimer = null, recStream = null;
+  const voiceBar = el.querySelector('#voice-bar');
+  function stopRecording(send) {
+    if (!recorder) return;
+    const duration = Math.min(120, (Date.now() - recStart) / 1000);
+    recorder.onstop = async () => {
+      recStream?.getTracks().forEach(t => t.stop());
+      clearInterval(recTimer); voiceBar.classList.add('hidden');
+      const blob = new Blob(recChunks, { type: recorder.mimeType || 'audio/webm' });
+      recorder = null;
+      if (!send || !blob.size) return;
+      const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+      try {
+        await uploadFile(blob, 'voice-note.' + ext, { voice: true, duration });
+        await loadMessages();
+      } catch (err) { toast(err.message || 'Voice note failed to send.'); }
+    };
+    recorder.stop();
+  }
+  el.querySelector('#mic-btn').addEventListener('click', async () => {
+    if (recorder) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast('Voice recording is not supported in this browser.'); return;
+    }
+    try {
+      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch { toast('Microphone permission was denied. Allow microphone access to send voice notes.'); return; }
+    recChunks = [];
+    recorder = new MediaRecorder(recStream);
+    recorder.ondataavailable = (e) => { if (e.data.size) recChunks.push(e.data); };
+    recStart = Date.now();
+    recorder.start();
+    voiceBar.classList.remove('hidden');
+    const timerEl = el.querySelector('#voice-timer');
+    timerEl.textContent = '0:00';
+    recTimer = setInterval(() => {
+      const sec = Math.floor((Date.now() - recStart) / 1000);
+      timerEl.textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+      if (sec >= 120) stopRecording(true); // 2-minute cap
+    }, 250);
+  });
+  el.querySelector('#voice-cancel').addEventListener('click', () => stopRecording(false));
+  el.querySelector('#voice-send').addEventListener('click', () => stopRecording(true));
 
   async function startCall(kind) {
     if (!otherUserId) { toast('The other person could not be identified for a call.'); return; }

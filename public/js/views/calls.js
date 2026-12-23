@@ -10,12 +10,12 @@
 // SAME peer connection (no duplicate PC, no re-dial).
 // Contract rules honoured: queue ICE candidates arriving before the remote
 // description is set; show "connected" ONLY on connectionstatechange === "connected".
-import { api } from '../api.js?v=20261223j';
-import { currentUser, friendlyError } from '../auth.js?v=20261223j';
-import { onWsMessage, wsSend } from '../ws.js?v=20261223j';
-import { toast } from '../app.js?v=20261223j';
-import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261223j';
-import { startOngoingCallNotification, stopOngoingCallNotification } from '../push.js?v=20261223j';
+import { api } from '../api.js?v=20261223k';
+import { currentUser, friendlyError } from '../auth.js?v=20261223k';
+import { onWsMessage, wsSend } from '../ws.js?v=20261223k';
+import { toast } from '../app.js?v=20261223k';
+import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261223k';
+import { startOngoingCallNotification, stopOngoingCallNotification } from '../push.js?v=20261223k';
 
 // ---- Global active-call state (survives route changes) ----
 const S = {

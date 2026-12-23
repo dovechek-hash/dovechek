@@ -1,8 +1,9 @@
 // Messaging UI: conversation list + thread, WS realtime with REST polling fallback.
-import { api, esc, timeAgo, getToken } from '../api.js?v=20261223j';
-import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223j';
-import { onWsMessage } from '../ws.js?v=20261223j';
-import { toast } from '../app.js?v=20261223j';
+import { api, esc, timeAgo, getToken } from '../api.js?v=20261223k';
+import { currentUser, isAuthed, friendlyError } from '../auth.js?v=20261223k';
+import { onWsMessage } from '../ws.js?v=20261223k';
+import { toast } from '../app.js?v=20261223k';
+import { openImageViewer } from '../imageViewer.js?v=20261223k';
 
 export async function renderMessages(el, initialTab) {
   if (!isAuthed()) {
@@ -224,7 +225,7 @@ export async function renderConversation(el, convId) {
         const url = await attachmentUrl(att);
         if (node.tagName === 'IMG' || node.tagName === 'VIDEO' || node.tagName === 'AUDIO') {
           if (node.src !== url) node.src = url;
-          if (node.tagName === 'IMG') node.onclick = () => window.open(url, '_blank');
+          if (node.tagName === 'IMG') node.onclick = () => openImageViewer(url, 'Photo');
         } else {
           node.onclick = () => {
             const a = document.createElement('a');

@@ -1,8 +1,8 @@
 // Profile view: own profile, edit, sign out; links to messages, live and admin.
-import { api, countryOptions, esc, timeAgo } from '../api.js?v=20261223j';
-import { currentUser, isAuthed, isModPlus, isAdmin, logout, refreshMe, friendlyError } from '../auth.js?v=20261223j';
-import { toast } from '../app.js?v=20261223j';
-import { navigate } from '../router.js?v=20261223j';
+import { api, countryOptions, esc, timeAgo } from '../api.js?v=20261223k';
+import { currentUser, isAuthed, isModPlus, isAdmin, logout, refreshMe, friendlyError } from '../auth.js?v=20261223k';
+import { toast } from '../app.js?v=20261223k';
+import { navigate } from '../router.js?v=20261223k';
 
 export async function renderProfile(el) {
   if (!isAuthed()) {

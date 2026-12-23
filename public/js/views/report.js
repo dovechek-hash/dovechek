@@ -1,8 +1,9 @@
 // Report view: submit a report (up to 4 photos as base64), route safety checker,
 // nearby emergency services, and the single-report detail page.
-import { api, countryOptions, SUGGESTED_CITIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo, resizeImageDataUrl, makeThumbnail } from '../api.js?v=20261223j';
-import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261223j';
-import { toast } from '../app.js?v=20261223j';
+import { api, countryOptions, SUGGESTED_CITIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo, resizeImageDataUrl, makeThumbnail } from '../api.js?v=20261223k';
+import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261223k';
+import { toast } from '../app.js?v=20261223k';
+import { openImageViewer } from '../imageViewer.js?v=20261223k';
 
 const MAX_PHOTO_BYTES = 12 * 1024 * 1024; // originals are shrunk to ~1600px before upload; server cap stays ~2 MB each
 let picker = null, pickerMarker = null;
@@ -225,7 +226,7 @@ export async function renderReportDetail(el, id) {
       <div style="margin:10px 0"><span class="tag tag-cat" id="report-category-tag">${esc(r.category)}</span>${severityTag(r.severity)}${statusTag(r.verification)}</div>
       <p class="report-desc">${esc(r.description || '')}</p>
       ${r.location?.address ? `<p class="small muted">Location: ${esc(r.location.address)}${r.location.lat != null ? ` (${r.location.lat}, ${r.location.lng})` : ''}</p>` : ''}
-      ${Array.isArray(r.photos) && r.photos.length ? `<div class="photo-grid">${r.photos.map((p, i) => `<div class="photo-thumb"><img src="${esc(p)}" alt="Report photo ${i + 1}"></div>`).join('')}</div>` : ''}
+      ${Array.isArray(r.photos) && r.photos.length ? `<div class="photo-grid">${r.photos.map((p, i) => `<div class="photo-thumb"><img class="report-photo" data-photo="${i}" src="${esc(p)}" alt="Report photo ${i + 1}"></div>`).join('')}</div>` : ''}
       ${Array.isArray(r.verificationHistory) && r.verificationHistory.length ? `<h3 style="margin-top:18px">Verification history</h3><ul>${r.verificationHistory.map(h => `<li class="small">${esc(h.status || h.action || '')} — ${esc(h.note || '')} <span class="muted">(${timeAgo(h.createdAt)})</span></li>`).join('')}</ul>` : ''}
       <div id="flag-box" style="margin-top:18px">
         ${isAuthed() ? `<button class="btn btn-outline btn-sm" type="button" id="flag-btn">Flag this report</button>
@@ -256,6 +257,10 @@ export async function renderReportDetail(el, id) {
         <div id="comment-composer" style="margin-top:12px"></div>
       </section>
     </div>`;
+  el.querySelectorAll('.report-photo').forEach((node) => {
+    node.style.cursor = 'pointer';
+    node.addEventListener('click', () => openImageViewer(r.photos[Number(node.dataset.photo)], node.alt));
+  });
   const backLink = el.querySelector('#report-back-link');
   if (backLink) backLink.addEventListener('click', (e) => {
     // Return to wherever the reader came from (home feed, map, archive);

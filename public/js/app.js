@@ -1,10 +1,10 @@
 // DOVECHEK app bootstrap: top bar, alerts badge, incoming-call listener, toasts.
-import { initRouter, navigate, route } from './router.js?v=20261223';
-import { currentUser, isAuthed, logout, refreshMe } from './auth.js?v=20261223';
-import { api } from './api.js?v=20261223';
-import { connectWs, disconnectWs, onWsMessage } from './ws.js?v=20261223';
-import { createInactivityWatcher } from './inactivity.js?v=20261223';
-import { startRingtone, stopTones } from './ringtone.js?v=20261223';
+import { initRouter, navigate, route } from './router.js?v=20261223b';
+import { currentUser, isAuthed, logout, refreshMe } from './auth.js?v=20261223b';
+import { api } from './api.js?v=20261223b';
+import { connectWs, disconnectWs, onWsMessage } from './ws.js?v=20261223b';
+import { createInactivityWatcher } from './inactivity.js?v=20261223b';
+import { startRingtone, stopTones } from './ringtone.js?v=20261223b';
 
 // Auto-logout after 5 minutes with no interaction (click, tap, keypress,
 // scroll). Runs only while signed in; the auth listener below starts/stops it.
@@ -54,6 +54,15 @@ async function refreshAlertsBadge() {
     badge.textContent = String(unread);
     badge.classList.toggle('hidden', unread === 0);
   } catch { badge.classList.add('hidden'); }
+  const missedBadge = document.getElementById('missed-calls-badge');
+  if (missedBadge) {
+    try {
+      const h = await api('/api/calls/history?limit=1');
+      const n = h.missedUnseen || 0;
+      missedBadge.textContent = String(n);
+      missedBadge.classList.toggle('hidden', n === 0);
+    } catch { missedBadge.classList.add('hidden'); }
+  }
 }
 
 // Incoming-call overlay: shown when WS (or polling) reports a ringing call for us.

@@ -333,3 +333,7 @@ table.admin-table{width:100%;border-collapse:collapse;font-size:.92rem}
 /* Call history rows (Dec 23, 2026) */
 .call-history-row{display:flex;gap:12px;align-items:center}
 .call-history-avatar{width:44px;height:44px;border-radius:50%;background:#f5e6c8;color:#8a5a12;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.1rem;flex:none}
+
+.call-back-btn{width:46px;height:46px;border-radius:50%;border:1px solid var(--border,#ddd);background:var(--surface,#fff);font-size:1.15rem;cursor:pointer;flex:none;align-self:center}
+.call-back-btn:active{transform:scale(.96)}
+.call-back-btn:disabled{opacity:.5}

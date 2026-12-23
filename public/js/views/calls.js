@@ -1,11 +1,11 @@
 // Audio/video call UI — WebRTC via /api/calls + WS signalling, polling fallback.
 // Contract rules honoured: queue ICE candidates arriving before the remote
 // description is set; show "connected" ONLY on connectionstatechange === "connected".
-import { api, esc } from '../api.js?v=20261223b';
-import { currentUser, friendlyError } from '../auth.js?v=20261223b';
-import { onWsMessage, wsSend } from '../ws.js?v=20261223b';
-import { toast } from '../app.js?v=20261223b';
-import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261223b';
+import { api, esc } from '../api.js?v=20261223c';
+import { currentUser, friendlyError } from '../auth.js?v=20261223c';
+import { onWsMessage, wsSend } from '../ws.js?v=20261223c';
+import { toast } from '../app.js?v=20261223c';
+import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261223c';
 
 let pc = null, localStream = null, pollTimer = null, lastSeq = 0, remoteDescSet = false;
 let queuedCandidates = [];
@@ -340,7 +340,7 @@ export async function renderCall(el, callId) {
     isConnected = false; remoteVideoActive = false; updateVideoVisibility();
     setStatus('Call ended', '', msg || '');
     toast(msg || 'Call ended.');
-    setTimeout(() => { if (document.body.contains(el)) location.hash = '#/messages'; }, 1200);
+    setTimeout(() => { if (document.body.contains(el)) location.replace(location.pathname + location.search + '#/messages'); }, 1200); // replace, not push: Back must not re-enter the ended call screen
   }
   el.querySelector('#end-btn').addEventListener('click', async () => {
     try { await api(`/api/calls/${encodeURIComponent(callId)}/end`, { method: 'POST' }); } catch { /* ignore */ }

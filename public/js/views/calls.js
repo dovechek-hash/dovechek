@@ -10,12 +10,12 @@
 // SAME peer connection (no duplicate PC, no re-dial).
 // Contract rules honoured: queue ICE candidates arriving before the remote
 // description is set; show "connected" ONLY on connectionstatechange === "connected".
-import { api } from '../api.js?v=20261223i';
-import { currentUser, friendlyError } from '../auth.js?v=20261223i';
-import { onWsMessage, wsSend } from '../ws.js?v=20261223i';
-import { toast } from '../app.js?v=20261223i';
-import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261223i';
-import { startOngoingCallNotification, stopOngoingCallNotification } from '../push.js?v=20261223i';
+import { api } from '../api.js?v=20261223j';
+import { currentUser, friendlyError } from '../auth.js?v=20261223j';
+import { onWsMessage, wsSend } from '../ws.js?v=20261223j';
+import { toast } from '../app.js?v=20261223j';
+import { startRingback, stopTones, unlockAudio } from '../ringtone.js?v=20261223j';
+import { startOngoingCallNotification, stopOngoingCallNotification } from '../push.js?v=20261223j';
 
 // ---- Global active-call state (survives route changes) ----
 const S = {
@@ -46,7 +46,10 @@ function ensurePersistentDom() {
   remoteMedia.className = 'call-pip hidden';
   remoteMedia.title = 'Return to call';
   remoteMedia.addEventListener('click', returnToCall);
-  remoteMedia.addEventListener('playing', () => { S.remoteVideoActive = true; syncUi(); });
+  remoteMedia.removeAttribute('controls'); remoteMedia.controls = false;
+  for (const ev of ['playing', 'loadedmetadata', 'resize', 'pause', 'waiting', 'emptied']) {
+    remoteMedia.addEventListener(ev, () => { refreshRemoteVideo(); syncUi(); });
+  }
   document.body.appendChild(remoteMedia);
 
   miniBar = document.createElement('div');
@@ -69,6 +72,23 @@ function ensurePersistentDom() {
     endCall('Call ended.');
   });
 }
+
+// Remote video is "active" ONLY when a live video track is delivering real
+// frames. The media element's 'playing' event also fires for audio-only
+// streams — trusting it showed an empty grey <video> with a giant native
+// play button over the avatar on audio calls (Ancient, 2026-12-23).
+function remoteVideoLive() {
+  if (!remoteMedia || !S.remoteStream) return false;
+  const track = S.remoteStream.getVideoTracks().find(
+    t => t.readyState === 'live' && t.enabled && !t.muted);
+  return !!track && remoteMedia.videoWidth > 0 && remoteMedia.videoHeight > 0;
+}
+function refreshRemoteVideo() {
+  const live = remoteVideoLive();
+  if (live !== S.remoteVideoActive) { S.remoteVideoActive = live; }
+  return live;
+}
+
 function onCallRoute() {
   return S.callId && (location.hash || '').split('?')[0] === '#/call/' + S.callId;
 }
@@ -91,7 +111,7 @@ window.addEventListener('hashchange', () => {
   } else {
     // Park remote media at app level (audio keeps playing, video = PiP)
     // and show the mini bar over whatever page the user opened.
-    remoteMedia.className = 'call-pip' + ((S.remoteVideoActive && S.phase === 'connected') ? '' : ' hidden');
+    remoteMedia.className = 'call-pip' + ((refreshRemoteVideo() && S.phase === 'connected') ? '' : ' hidden');
     document.body.appendChild(remoteMedia);
     if (S.remoteStream) { remoteMedia.srcObject = S.remoteStream; remoteMedia.play?.().catch(() => {}); }
     miniBar.classList.remove('hidden');
@@ -151,7 +171,7 @@ function syncUi() {
   else miniBar.classList.remove('hidden');
   // PiP visibility when away from the call screen
   if (!onCallRoute()) {
-    remoteMedia.className = 'call-pip' + ((S.active && S.remoteVideoActive && S.phase === 'connected') ? '' : ' hidden');
+    remoteMedia.className = 'call-pip' + ((S.active && refreshRemoteVideo() && S.phase === 'connected') ? '' : ' hidden');
   }
   document.body.dataset.callActive = S.active && S.phase !== 'failed' ? '1' : '';
   // Full screen (only if currently mounted)
@@ -164,12 +184,17 @@ function syncUi() {
   stage.querySelector('#call-detail').textContent = S.detailText || '';
   const dg = stage.querySelector('#call-diagnostics');
   if (S.showDiag) { dg.textContent = diagText(); dg.style.display = ''; } else dg.style.display = 'none';
-  const showVideo = S.phase === 'connected' && S.remoteVideoActive;
+  const showVideo = S.phase === 'connected' && refreshRemoteVideo();
   stage.querySelector('#call-videos').classList.toggle('hidden', !showVideo);
   stage.querySelector('#call-hero').classList.toggle('hidden', showVideo);
   const lv = stage.querySelector('#local-video');
-  lv.classList.toggle('hidden', !S.localVideoOn);
-  if (S.localVideoOn && S.localStream && lv.srcObject !== S.localStream) lv.srcObject = S.localStream;
+  const localTrack = S.localStream?.getVideoTracks().find(t => t.readyState === 'live' && t.enabled && !t.muted);
+  if (S.localVideoOn && S.localStream && lv.srcObject !== S.localStream) {
+    lv.srcObject = S.localStream;
+    lv.onloadedmetadata = () => syncUi();
+  }
+  if (S.localVideoOn && localTrack && lv.paused) lv.play?.().catch(() => {});
+  lv.classList.toggle('hidden', !(S.localVideoOn && localTrack && lv.videoWidth > 0));
   const vb = stage.querySelector('#video-btn');
   vb.classList.toggle('off', !S.localVideoOn); vb.classList.toggle('on', S.localVideoOn);
   vb.setAttribute('aria-pressed', String(S.localVideoOn));
@@ -367,10 +392,12 @@ async function startCall(callId) {
     remoteMedia.srcObject = S.remoteStream;
     remoteMedia.play?.().catch(() => {});
     if (e.track && e.track.kind === 'video') {
-      S.remoteVideoActive = !e.track.muted;
-      e.track.addEventListener('unmute', () => { S.remoteVideoActive = true; syncUi(); });
-      e.track.addEventListener('mute', () => { S.remoteVideoActive = false; syncUi(); });
-      e.track.addEventListener('ended', () => { S.remoteVideoActive = false; syncUi(); });
+      // Track presence alone is not video: camera-off peers send muted/black
+      // tracks. refreshRemoteVideo() requires live frames (videoWidth>0).
+      for (const ev of ['unmute', 'mute', 'ended']) {
+        e.track.addEventListener(ev, () => { refreshRemoteVideo(); syncUi(); });
+      }
+      refreshRemoteVideo();
     }
     syncUi();
   };
@@ -470,6 +497,7 @@ export async function renderCall(el, callId) {
   // Re-parent the app-level remote media into the stage (same element, same
   // stream — moving it does not restart the call). Local preview on top.
   const videosEl = el.querySelector('#call-videos');
+  remoteMedia.removeAttribute('controls'); remoteMedia.controls = false;
   remoteMedia.className = 'call-remote-video';
   videosEl.insertBefore(remoteMedia, videosEl.firstChild);
   if (S.remoteStream) { remoteMedia.srcObject = S.remoteStream; remoteMedia.play?.().catch(() => {}); }
@@ -498,4 +526,4 @@ export async function renderCall(el, callId) {
 }
 
 // Exposed for logic tests / debugging; not used by the UI.
-export const __callManager = { S, cleanupCall, endCall, onCallRoute };
+export const __callManager = { S, cleanupCall, endCall, onCallRoute, remoteVideoLive, refreshRemoteVideo, ensurePersistentDom, get remoteMedia() { return remoteMedia; } };

@@ -3,8 +3,8 @@
 const params = new URLSearchParams(location.search);
 export const API_BASE = params.get('api') || '';
 
-export { PINNED_COUNTRIES, COUNTRY_NAMES, SUGGESTED_CITIES } from './countries.js?v=20261223j';
-import { COUNTRY_NAMES } from './countries.js?v=20261223j';
+export { PINNED_COUNTRIES, COUNTRY_NAMES, SUGGESTED_CITIES } from './countries.js?v=20261223k';
+import { COUNTRY_NAMES } from './countries.js?v=20261223k';
 
 // <option> list for a country <select>: pinned countries first, then the
 // rest of the world alphabetically (COUNTRY_NAMES is already in that order).

@@ -60,7 +60,24 @@ function logIceConfig(context, servers) {
 logIceConfig('startup', buildIceServers());
 
 function callView(c) {
-  return { id: c.id, callerId: c.caller_id, callerUsername: usernameFor(c.caller_id), calleeId: c.callee_id, calleeUsername: usernameFor(c.callee_id), kind: c.kind, status: c.status, createdAt: c.created_at, updatedAt: c.updated_at };
+  return { id: c.id, callerId: c.caller_id, callerUsername: usernameFor(c.caller_id), calleeId: c.callee_id, calleeUsername: usernameFor(c.callee_id), kind: c.kind, status: c.status, createdAt: c.created_at, updatedAt: c.updated_at,
+    answeredAt: c.answered_at || null, endedAt: c.ended_at || null, outcome: c.outcome || null,
+    durationSeconds: (c.answered_at && c.ended_at) ? Math.max(0, Math.round((Date.parse(c.ended_at) - Date.parse(c.answered_at)) / 1000)) : null };
+}
+// Ringing calls nobody answered within 90s become missed (lazy sweep on
+// read; no timer needed). Broadcast so a still-open caller screen ends.
+const RING_TIMEOUT_MS = 90 * 1000;
+function sweepMissed(where, params) {
+  const cutoff = new Date(Date.now() - RING_TIMEOUT_MS).toISOString();
+  const stale = db.prepare(`SELECT * FROM calls WHERE status='ringing' AND created_at<? ${where}`).all(cutoff, ...params);
+  for (const c of stale) {
+    const endedAt = new Date(Date.parse(c.created_at) + RING_TIMEOUT_MS).toISOString();
+    db.prepare("UPDATE calls SET status='missed', outcome='missed', ended_at=?, updated_at=? WHERE id=? AND status='ringing'")
+      .run(endedAt, new Date().toISOString(), c.id);
+    const fresh = db.prepare('SELECT * FROM calls WHERE id=?').get(c.id);
+    if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'call_update', call: callView(fresh) });
+  }
+  return stale.length;
 }
 function getCall(req, res) {
   const c = db.prepare('SELECT * FROM calls WHERE id=?').get(req.params.id);
@@ -89,15 +106,50 @@ router.post('/calls', requireAuth, (req, res) => {
   res.status(201).json({ call });
 });
 
+router.get('/calls/history', requireAuth, (req, res) => {
+  sweepMissed('AND (caller_id=? OR callee_id=?)', [req.user.id, req.user.id]);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || '50', 10) || 50));
+  const before = req.query.before ? String(req.query.before) : null;
+  const rows = db.prepare(`SELECT * FROM calls WHERE (caller_id=? OR callee_id=?)
+    ${before ? 'AND created_at<?' : ''} ORDER BY created_at DESC LIMIT ?`)
+    .all(...(before ? [req.user.id, req.user.id, before, limit] : [req.user.id, req.user.id, limit]));
+  const missedUnseen = db.prepare("SELECT COUNT(*) c FROM calls WHERE callee_id=? AND outcome='missed' AND missed_seen=0").get(req.user.id).c;
+  if (req.query.markSeen === '1') {
+    db.prepare("UPDATE calls SET missed_seen=1 WHERE callee_id=? AND outcome='missed' AND missed_seen=0").run(req.user.id);
+  }
+  const history = rows.map(c => {
+    const outgoing = c.caller_id === req.user.id;
+    const otherId = outgoing ? c.callee_id : c.caller_id;
+    const outcome = c.outcome || (c.status === 'active' ? 'ongoing' : c.status);
+    return { id: c.id, otherUserId: otherId, otherUsername: usernameFor(otherId),
+      direction: outgoing ? 'outgoing' : (outcome === 'missed' ? 'missed' : 'incoming'),
+      outcome, kind: c.kind, startedAt: c.created_at, answeredAt: c.answered_at || null,
+      endedAt: c.ended_at || null,
+      durationSeconds: (c.answered_at && c.ended_at) ? Math.max(0, Math.round((Date.parse(c.ended_at) - Date.parse(c.answered_at)) / 1000)) : null };
+  });
+  res.json({ history, missedUnseen: req.query.markSeen === '1' ? 0 : missedUnseen });
+});
+
 router.get('/calls/:id', requireAuth, (req, res) => {
+  sweepMissed('AND id=?', [req.params.id]);
   const c = getCall(req, res); if (!c) return;
   res.json({ call: callView(c) });
 });
 
 function transition(req, res, to, allowedFrom) {
+  sweepMissed('AND id=?', [req.params.id]);
   const c = getCall(req, res); if (!c) return;
   if (!allowedFrom.includes(c.status)) return res.status(400).json({ error: 'invalid_state', detail: `Call is ${c.status}` });
-  db.prepare('UPDATE calls SET status=?, updated_at=? WHERE id=?').run(to, new Date().toISOString(), c.id);
+  const now = new Date().toISOString();
+  if (to === 'active') {
+    db.prepare('UPDATE calls SET status=?, answered_at=COALESCE(answered_at,?), updated_at=? WHERE id=?').run(to, now, now, c.id);
+  } else {
+    // declined (callee) / cancelled (caller hung up ringing) / completed.
+    const outcome = to === 'declined' ? 'declined'
+      : c.status === 'active' ? 'completed'
+      : req.user.id === c.caller_id ? 'cancelled' : 'declined';
+    db.prepare('UPDATE calls SET status=?, outcome=?, ended_at=?, updated_at=? WHERE id=?').run(to, outcome, now, now, c.id);
+  }
   const call = callView(db.prepare('SELECT * FROM calls WHERE id=?').get(c.id));
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'call_update', call });
   res.json({ call });

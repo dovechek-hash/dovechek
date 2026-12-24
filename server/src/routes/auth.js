@@ -2,7 +2,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const { db, publicUser, ownUser, validateUsername } = require('../db');
-const { hashPassword, verifyPassword, sha256, createSession, deleteSession, genCode, rateLimited, requireAuth } = require('../auth');
+const { hashPassword, verifyPassword, sha256, createSession, deleteSession, genCode, rateLimited, clientIp, revokeSessions, requireAuth } = require('../auth');
 const { sendCode } = require('../email');
 const router = express.Router();
 
@@ -18,6 +18,7 @@ function requireEmailConfirmation() {
 }
 
 function issueCode(email, purpose) {
+  db.prepare('UPDATE email_codes SET used=1 WHERE email=? AND purpose=? AND used=0').run(email.toLowerCase(),purpose);
   const code = genCode();
   const expires = new Date(Date.now() + 30 * 60 * 1000).toISOString();
   db.prepare('INSERT INTO email_codes (id,email,code_hash,purpose,expires_at,used,created_at) VALUES (?,?,?,?,?,0,?)')
@@ -29,13 +30,20 @@ function validCode(email, code, purpose) {
     ORDER BY created_at DESC LIMIT 1`).get(email.toLowerCase(), purpose);
   if (!row) return false;
   if (new Date(row.expires_at) < new Date()) return false;
-  if (sha256(String(code)) !== row.code_hash) return false;
+  const given=Buffer.from(sha256(String(code))), expected=Buffer.from(row.code_hash);
+  if (given.length!==expected.length || !crypto.timingSafeEqual(given,expected)) {
+    const attempts=(row.attempts||0)+1;
+    db.prepare('UPDATE email_codes SET attempts=?, used=? WHERE id=?').run(attempts, attempts>=5?1:0, row.id);
+    return false;
+  }
   db.prepare('UPDATE email_codes SET used=1 WHERE id=?').run(row.id);
   return true;
 }
 
 router.post('/register', async (req, res) => {
-  const { name, username, email, password } = req.body || {};
+  if (rateLimited(`${clientIp(req)}:register`,5,3600000)) return res.status(429).json({error:'too_many_attempts'});
+  const { name, username, password } = req.body || {}; const email=String((req.body||{}).email||'').trim().toLowerCase();
+  if (String(name||'').length>100||email.length>254||String(password||'').length>128) return res.status(400).json({error:'field_too_long'});
   if (!name || !email || !password) return res.status(400).json({ error: 'missing_fields', detail: 'name, email and password are required' });
   if (String(password).length < 8) return res.status(400).json({ error: 'password_too_short', detail: 'Password must be at least 8 characters' });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email))) return res.status(400).json({ error: 'invalid_email' });
@@ -63,7 +71,7 @@ router.post('/register', async (req, res) => {
 router.post('/confirm', async (req, res) => {
   const { email, code } = req.body || {};
   if (!email || !code) return res.status(400).json({ error: 'missing_fields' });
-  if (rateLimited(`${req.ip}:${String(email).toLowerCase()}:confirm`)) return res.status(429).json({ error: 'too_many_attempts' });
+  if (rateLimited(`${clientIp(req)}:${String(email).toLowerCase()}:confirm`)) return res.status(429).json({ error: 'too_many_attempts' });
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(email).toLowerCase());
   if (!user) return res.status(400).json({ error: 'invalid_code' });
   if (!validCode(email, code, 'confirm')) return res.status(400).json({ error: 'invalid_code' });
@@ -76,7 +84,7 @@ router.post('/login', (req, res) => {
   const { password } = req.body || {};
   const email = String((req.body || {}).email || '').trim();
   if (!email || !password) return res.status(400).json({ error: 'missing_fields' });
-  if (rateLimited(`${req.ip}:${String(email).toLowerCase()}:login`)) return res.status(429).json({ error: 'too_many_attempts' });
+  if (rateLimited(`${clientIp(req)}:${String(email).toLowerCase()}:login`)) return res.status(429).json({ error: 'too_many_attempts' });
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(email).toLowerCase());
   if (!user || !verifyPassword(password, user.password_hash)) return res.status(401).json({ error: 'invalid_credentials', detail: 'Email or password is incorrect. Check both and try again.' });
   if (!user.confirmed) {
@@ -93,9 +101,10 @@ router.post('/login', (req, res) => {
 router.post('/logout', requireAuth, (req, res) => { deleteSession(req.token); res.json({ ok: true }); });
 
 router.post('/forgot', async (req, res) => {
-  const { email } = req.body || {};
-  // Always 200 — never reveal whether the account exists.
-  if (email) {
+  const email=String((req.body||{}).email||'').trim().toLowerCase();
+  // Always 200 — never reveal whether the account exists or is rate limited.
+  const limited=rateLimited(`${clientIp(req)}:${email}:forgot`,3,900000)||rateLimited(`${email}:forgot-email`,5,3600000);
+  if (email && !limited) {
     const user = db.prepare('SELECT id FROM users WHERE email=?').get(String(email).toLowerCase());
     if (user) { const code = issueCode(email, 'reset'); await sendCode(email, code, 'reset'); }
   }
@@ -103,13 +112,15 @@ router.post('/forgot', async (req, res) => {
 });
 
 router.post('/reset', async (req, res) => {
-  const { email, code, newPassword } = req.body || {};
+  const { code, newPassword } = req.body || {}; const email=String((req.body||{}).email||'').trim().toLowerCase();
+  if (rateLimited(`${clientIp(req)}:${email}:reset`,10,900000)) return res.status(429).json({error:'too_many_attempts'});
   if (!email || !code || !newPassword) return res.status(400).json({ error: 'missing_fields' });
   if (String(newPassword).length < 8) return res.status(400).json({ error: 'password_too_short' });
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(email).toLowerCase());
   if (!user) return res.status(400).json({ error: 'invalid_code' });
   if (!validCode(email, code, 'reset')) return res.status(400).json({ error: 'invalid_code' });
   db.prepare('UPDATE users SET password_hash=?, confirmed=1 WHERE id=?').run(hashPassword(newPassword), user.id);
+  revokeSessions(user.id);
   const token = createSession(user.id);
   res.json({ token, user: ownUser({ ...user, confirmed: 1 }) });
 });

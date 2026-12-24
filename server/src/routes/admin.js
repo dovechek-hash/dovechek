@@ -177,7 +177,7 @@ router.post('/admin/thumbnail-backfill', requireAuth, requireRole('moderator', '
   for (const item of items) {
     const t = item && item.thumbnail;
     if (!item || typeof item.id !== 'string' || typeof t !== 'string'
-        || !t.startsWith('data:image/') || t.length > 200000) { skipped++; continue; }
+        || !/^data:image\/(jpeg|png|webp|gif);base64,/.test(t) || t.length > 200000) { skipped++; continue; }
     const info = upd.run(t, item.id);
     if (info.changes) filled++; else skipped++;
   }

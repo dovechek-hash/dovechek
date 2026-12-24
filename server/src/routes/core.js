@@ -2,7 +2,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const { db, rowToReport, rowToReportLight, REPORT_LIST_COLUMNS, publicUser, ownUser, usernameFor, validateUsername, createAlert, logModeration } = require('../db');
-const { requireAuth, requireRole, requireNotRestricted, lookupUserByToken } = require('../auth');
+const { requireAuth, requireRole, requireNotRestricted, lookupUserByToken, rateLimited } = require('../auth');
 const { emergencyFor, CITIES } = require('../services-data');
 const { COUNTRY_NAMES, normalizeCountry, normalizeCity } = require('../countries');
 const router = express.Router();
@@ -16,23 +16,30 @@ function haversineKm(aLat, aLng, bLat, bLng) {
   const s = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * Math.PI / 180) * Math.cos(bLat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(s));
 }
+// Raster-only image validation with magic bytes. SVG is rejected: served
+// inline from our origin it can carry script (stored XSS).
+function rasterDataUrl(p, maxLen) {
+  if (typeof p !== 'string' || p.length > maxLen) return false;
+  const m = /^data:image\/(jpeg|png|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(p);
+  if (!m) return false;
+  let b; try { b = Buffer.from(m[2].slice(0, 64), 'base64'); } catch { return false; }
+  if (m[1] === 'jpeg') return b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+  if (m[1] === 'png') return b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  if (m[1] === 'gif') return b.subarray(0,4).toString() === 'GIF8';
+  return b.subarray(0,4).toString() === 'RIFF' && b.subarray(8,12).toString() === 'WEBP';
+}
 function validatePhotos(photos) {
   if (photos === undefined) return [];
   if (!Array.isArray(photos) || photos.length > 4) return null;
-  for (const p of photos) {
-    if (typeof p !== 'string' || !p.startsWith('data:image/')) return null;
-    if (p.length > 2800000) return null; // ~2 MB binary
-  }
+  for (const p of photos) if (!rasterDataUrl(p, 2800000)) return null;
   return photos;
 }
-// Thumbnail made in the browser (~480px JPEG). Optional; capped small so a
-// list can never get heavy again. Returns '' when absent, null when invalid.
 function validateThumbnail(thumbnail) {
   if (thumbnail === undefined || thumbnail === null || thumbnail === '') return '';
-  if (typeof thumbnail !== 'string' || !thumbnail.startsWith('data:image/')) return null;
-  if (thumbnail.length > 200000) return null; // ~150 KB binary, generous for 480px
-  return thumbnail;
+  return rasterDataUrl(thumbnail, 200000) ? thumbnail : null;
 }
+function optionalUser(req){ const h=req.headers.authorization||''; return h.startsWith('Bearer ')?lookupUserByToken(h.slice(7)):null; }
+function canSeeReport(req,r){ if(r.verification==='verified') return true; const me=optionalUser(req); return !!me&&(me.id===r.author_id||me.role==='moderator'||me.role==='admin'); }
 // Public list caching: verified-only lists are identical for everyone, so
 // they may cache briefly and revalidate with an ETag. Anything that could
 // include pending/rejected reports is never publicly cached.
@@ -61,7 +68,7 @@ router.patch('/users/me', requireAuth, (req, res) => {
   if (normCity === null) return res.status(400).json({ error: 'invalid_city', detail: 'City must be 80 characters or fewer.' });
   const u = req.user;
   db.prepare('UPDATE users SET bio=?, country=?, city=? WHERE id=?').run(
-    bio !== undefined ? String(bio) : (u.bio || ''),
+    bio !== undefined ? String(bio).slice(0,500) : (u.bio || ''),
     normCountry !== undefined ? normCountry : (u.country || ''),
     normCity !== undefined ? normCity : (u.city || ''), u.id);
   res.json({ user: ownUser(db.prepare('SELECT * FROM users WHERE id=?').get(u.id)) });
@@ -85,7 +92,9 @@ router.get('/countries', (req, res) => res.json({ countries: COUNTRY_NAMES.map(c
 
 // --- Reports ---
 router.post('/reports', requireAuth, requireNotRestricted, (req, res) => {
+  if (rateLimited(`${req.user.id}:report-create`,20,3600000)) return res.status(429).json({error:'too_many_attempts'});
   const { title, category, description, country, city, location, severity, photos, thumbnail } = req.body || {};
+  if (String(title||'').length>160||String(description||'').length>5000) return res.status(400).json({error:'field_too_long'});
   if (!title || !category) return res.status(400).json({ error: 'missing_fields', detail: 'title and category are required' });
   if (!CATEGORIES.includes(category)) return res.status(400).json({ error: 'invalid_category' });
   if (severity && !SEVERITIES.includes(severity)) return res.status(400).json({ error: 'invalid_severity' });
@@ -101,7 +110,7 @@ router.post('/reports', requireAuth, requireNotRestricted, (req, res) => {
   const id = crypto.randomUUID(), now = new Date().toISOString();
   db.prepare(`INSERT INTO reports (id,author_id,title,category,description,country,city,lat,lng,address,severity,verification,photos,thumbnail,created_at,updated_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.user.id, String(title).trim(), category, String(description || ''),
-    normCountry, normCity, loc.lat ?? null, loc.lng ?? null, loc.address || '',
+    normCountry, normCity, (isFinite(loc.lat)&&Math.abs(loc.lat)<=90)?loc.lat:null, (isFinite(loc.lng)&&Math.abs(loc.lng)<=180)?loc.lng:null, String(loc.address||'').slice(0,300),
     severity || 'medium', 'pending', JSON.stringify(ph), ph.length ? thumb : '', now, now);
   const report = rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(id));
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_created', report: { ...report, photos: [] } });
@@ -115,21 +124,33 @@ router.get('/reports', (req, res) => {
   const where = [], params = [];
   if (country) { where.push('LOWER(country)=LOWER(?)'); params.push(normalizeCountry(country) || country); }
   if (category) { where.push('category=?'); params.push(category); }
-  if (status) { if (!STATUSES.includes(status)) return res.status(400).json({ error: 'invalid_status' }); where.push('verification=?'); params.push(status); }
+  const me = optionalUser(req);
+  const isMod = me && (me.role==='moderator'||me.role==='admin');
+  if (req.query.mine==='1') {
+    if (!me) return res.status(401).json({error:'unauthorized'});
+    where.push('author_id=?'); params.push(me.id);
+    if (status) { if (!STATUSES.includes(status)) return res.status(400).json({error:'invalid_status'}); where.push('verification=?'); params.push(status); }
+  } else if (status && status!=='verified') {
+    if (!isMod) return res.status(403).json({error:'forbidden'});
+    where.push('verification=?'); params.push(status);
+  } else {
+    // Public list is verified-only, whatever was asked for.
+    where.push("verification='verified'");
+  }
   if (q) { where.push('(title LIKE ? OR description LIKE ? OR city LIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const total = db.prepare(`SELECT COUNT(*) c FROM reports ${w}`).get(...params).c;
   const rows = db.prepare(`SELECT ${REPORT_LIST_COLUMNS} FROM reports ${w} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...params, limit, offset);
   // Only a verified-only list is public-cacheable; no-status/pending lists
   // (moderation queue, profile) must never sit in a shared cache.
-  sendList(req, res, { reports: rows.map(rowToReportLight), total }, status === 'verified');
+  sendList(req, res, { reports: rows.map(rowToReportLight), total }, req.query.mine!=='1' && (!status || status==='verified'));
 });
 
 router.get('/reports/nearby', (req, res) => {
   const lat = parseFloat(req.query.lat), lng = parseFloat(req.query.lng);
   const radiusKm = parseFloat(req.query.radiusKm || '10');
   if (Number.isNaN(lat) || Number.isNaN(lng)) return res.status(400).json({ error: 'missing_location', detail: 'lat and lng are required' });
-  const rows = db.prepare(`SELECT ${REPORT_LIST_COLUMNS} FROM reports WHERE lat IS NOT NULL AND lng IS NOT NULL ORDER BY created_at DESC LIMIT 500`).all();
+  const rows = db.prepare(`SELECT ${REPORT_LIST_COLUMNS} FROM reports WHERE verification='verified' AND lat IS NOT NULL AND lng IS NOT NULL ORDER BY created_at DESC LIMIT 500`).all();
   const reports = rows.map(rowToReportLight).filter(r => haversineKm(lat, lng, r.location.lat, r.location.lng) <= radiusKm);
   res.setHeader('Cache-Control', 'private, no-store');
   res.json({ reports });
@@ -139,8 +160,9 @@ router.get('/reports/nearby', (req, res) => {
 // feed visits download no image data at all. Thumbnails only ever fill in
 // (never replaced), so a day-long cache is safe.
 router.get('/reports/:id/thumbnail', (req, res) => {
-  const r = db.prepare('SELECT thumbnail FROM reports WHERE id=?').get(req.params.id);
-  const m = r && /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i.exec(r.thumbnail || '');
+  const r = db.prepare('SELECT thumbnail, verification, author_id FROM reports WHERE id=?').get(req.params.id);
+  if (r && !canSeeReport(req,r)) return res.status(404).json({error:'not_found'});
+  const m = r && /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/i.exec(r.thumbnail || '');
   if (!m) return res.status(404).json({ error: 'not_found' });
   const buf = Buffer.from(m[2], 'base64');
   const etag = '"' + crypto.createHash('sha1').update(buf).digest('hex') + '"';
@@ -148,13 +170,15 @@ router.get('/reports/:id/thumbnail', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=86400');
   if (req.headers['if-none-match'] === etag) return res.status(304).end();
   res.setHeader('Content-Type', m[1].toLowerCase());
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Content-Security-Policy',"default-src 'none'; sandbox");
   res.setHeader('Content-Length', buf.length);
   res.send(buf);
 });
 
 router.get('/reports/:id', (req, res) => {
   const r = db.prepare('SELECT * FROM reports WHERE id=?').get(req.params.id);
-  if (!r) return res.status(404).json({ error: 'not_found' });
+  if (!r || !canSeeReport(req,r)) return res.status(404).json({ error: 'not_found' });
   const history = db.prepare('SELECT * FROM verification_history WHERE report_id=? ORDER BY created_at').all(r.id)
     .map(h => ({ id: h.id, status: h.status, note: h.note, actorId: h.actor_id, createdAt: h.created_at }));
   // Optional auth: report detail is public, but a logged-in reader gets confirmedByMe.
@@ -173,13 +197,16 @@ function commentView(c) {
     authorUsername: usernameFor(c.author_id), text: c.text, createdAt: c.created_at };
 }
 router.get('/reports/:id/comments', (req, res) => {
-  const r = db.prepare('SELECT id FROM reports WHERE id=?').get(req.params.id);
+  const r = db.prepare('SELECT id, verification, author_id FROM reports WHERE id=?').get(req.params.id);
+  if (r && !canSeeReport(req,r)) return res.status(404).json({error:'not_found'});
   if (!r) return res.status(404).json({ error: 'not_found' });
   const rows = db.prepare('SELECT * FROM report_comments WHERE report_id=? ORDER BY created_at ASC').all(r.id);
   res.json({ comments: rows.map(commentView) });
 });
 router.post('/reports/:id/comments', requireAuth, requireNotRestricted, (req, res) => {
-  const r = db.prepare('SELECT id FROM reports WHERE id=?').get(req.params.id);
+  if (rateLimited(`${req.user.id}:report-comment`,30,600000)) return res.status(429).json({error:'too_many_attempts'});
+  const r = db.prepare('SELECT id, verification, author_id FROM reports WHERE id=?').get(req.params.id);
+  if (r && !canSeeReport(req,r)) return res.status(404).json({error:'not_found'});
   if (!r) return res.status(404).json({ error: 'not_found' });
   const { text } = req.body || {};
   if (!text || !String(text).trim()) return res.status(400).json({ error: 'missing_fields', detail: 'text is required' });
@@ -199,7 +226,8 @@ router.delete('/reports/:id/comments/:commentId', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 router.post('/reports/:id/confirm', requireAuth, requireNotRestricted, (req, res) => {
-  const r = db.prepare('SELECT id FROM reports WHERE id=?').get(req.params.id);
+  const r = db.prepare('SELECT id, verification, author_id FROM reports WHERE id=?').get(req.params.id);
+  if (r && !canSeeReport(req,r)) return res.status(404).json({error:'not_found'});
   if (!r) return res.status(404).json({ error: 'not_found' });
   const existing = db.prepare('SELECT 1 FROM report_confirms WHERE report_id=? AND user_id=?').get(r.id, req.user.id);
   let confirmed;
@@ -217,11 +245,11 @@ router.post('/reports/:id/confirm', requireAuth, requireNotRestricted, (req, res
 
 router.post('/reports/:id/flag', requireAuth, (req, res) => {
   const r = db.prepare('SELECT * FROM reports WHERE id=?').get(req.params.id);
-  if (!r) return res.status(404).json({ error: 'not_found' });
+  if (!r || !canSeeReport(req,r)) return res.status(404).json({ error: 'not_found' });
   const { reason } = req.body || {};
   if (!reason) return res.status(400).json({ error: 'missing_fields', detail: 'reason is required' });
   db.prepare('INSERT INTO flags (id,report_id,user_id,reason,status,created_at) VALUES (?,?,?,?,?,?)')
-    .run(crypto.randomUUID(), r.id, req.user.id, String(reason), 'open', new Date().toISOString());
+    .run(crypto.randomUUID(), r.id, req.user.id, String(reason).slice(0,500), 'open', new Date().toISOString());
   res.json({ ok: true });
 });
 
@@ -287,7 +315,7 @@ router.get('/route-safety', (req, res) => {
   const buf = 0.15;
   const minLat = Math.min(fromLat, toLat) - buf, maxLat = Math.max(fromLat, toLat) + buf;
   const minLng = Math.min(fromLng, toLng) - buf, maxLng = Math.max(fromLng, toLng) + buf;
-  const rows = db.prepare(`SELECT ${REPORT_LIST_COLUMNS} FROM reports WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+  const rows = db.prepare(`SELECT ${REPORT_LIST_COLUMNS} FROM reports WHERE verification='verified' AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
     ORDER BY created_at DESC LIMIT 200`).all(minLat, maxLat, minLng, maxLng);
   const reports = rows.map(rowToReportLight);
   const bySeverity = {}; for (const r of reports) bySeverity[r.severity] = (bySeverity[r.severity] || 0) + 1;

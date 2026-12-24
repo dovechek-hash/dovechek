@@ -1,8 +1,8 @@
 // Profile view: own profile, edit, sign out; links to messages, live and admin.
-import { api, countryOptions, esc, timeAgo } from '../api.js?v=20261223k';
-import { currentUser, isAuthed, isModPlus, isAdmin, logout, refreshMe, friendlyError } from '../auth.js?v=20261223k';
-import { toast } from '../app.js?v=20261223k';
-import { navigate } from '../router.js?v=20261223k';
+import { api, countryOptions, esc, timeAgo } from '../api.js?v=20261223s';
+import { currentUser, isAuthed, isModPlus, isAdmin, logout, refreshMe, friendlyError } from '../auth.js?v=20261223s';
+import { toast } from '../app.js?v=20261223s';
+import { navigate } from '../router.js?v=20261223s';
 
 export async function renderProfile(el) {
   if (!isAuthed()) {
@@ -111,7 +111,7 @@ export async function renderProfile(el) {
 
   const box = el.querySelector('#my-reports');
   try {
-    const data = await api('/api/reports?limit=20', { auth: true });
+    const data = await api('/api/reports?mine=1&limit=20', { auth: true });
     const mine = (data.reports || []).filter(r => r.authorId === u.id || r.author?.id === u.id);
     box.innerHTML = mine.length
       ? mine.map(r => `<article class="report-card" style="cursor:pointer" onclick="location.hash='#/report/${esc(r.id)}'"><h3><a href="#/report/${esc(r.id)}">${esc(r.title)}</a></h3><div class="report-meta">${esc([r.city, r.country].filter(Boolean).join(', '))} · ${timeAgo(r.createdAt)}</div><div><span class="tag tag-cat">${esc(r.category)}</span><span class="tag ${r.verification === 'verified' ? 'tag-verified' : r.verification === 'rejected' ? 'tag-rejected' : 'tag-pending'}">${esc(r.verification || 'pending')}</span></div><div class="report-meta"><a href="#/report/${esc(r.id)}">View report &rarr;</a></div></article>`).join('')

@@ -143,6 +143,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_news_flags_unique ON news_comment_flags(co
 // News reader migration: news_articles.rss_content holds the feed's full
 // text (content:encoded) so stories from publishers that block page fetches
 // can still be read in-app. Runs on every start; no-op once the column exists.
+const _codeCols=db.prepare('PRAGMA table_info(email_codes)').all().map(c=>c.name);
+if(!_codeCols.includes('attempts')) db.exec('ALTER TABLE email_codes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
 const _newsCols = db.prepare('PRAGMA table_info(news_articles)').all().map(c => c.name);
 if (!_newsCols.includes('rss_content')) {
   db.exec("ALTER TABLE news_articles ADD COLUMN rss_content TEXT NOT NULL DEFAULT ''");

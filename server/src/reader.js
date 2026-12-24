@@ -132,11 +132,31 @@ async function fetchHtml(url) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
-    const res = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const text = await res.text();
-    if (Buffer.byteLength(text) > MAX_HTML_BYTES) throw new Error('page too large');
-    return text;
+    let current = url;
+    for (let hop = 0; hop <= 3; hop++) {
+      if (!hostAllowed(current) || !/^https:\/\//i.test(current)) throw new Error('redirect_not_allowed');
+      const res = await fetch(current, { signal: ctrl.signal, redirect: 'manual',
+        headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' } });
+      if ([301,302,303,307,308].includes(res.status)) {
+        const loc = res.headers.get('location');
+        if (!loc || hop === 3) throw new Error('too_many_redirects');
+        current = new URL(loc, current).toString();
+        continue;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body && res.body.getReader ? res.body.getReader() : null;
+      if (!reader) { const text = await res.text(); if (Buffer.byteLength(text) > MAX_HTML_BYTES) throw new Error('page too large'); return text; }
+      const chunks = []; let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > MAX_HTML_BYTES) { try { await reader.cancel(); } catch {} throw new Error('page too large'); }
+        chunks.push(Buffer.from(value));
+      }
+      return Buffer.concat(chunks).toString('utf8');
+    }
+    throw new Error('too_many_redirects');
   } finally { clearTimeout(t); }
 }
 
@@ -165,7 +185,7 @@ async function rssFallback(url, article) {
 async function readArticle(rawUrl) {
   const url = String(rawUrl || '').trim();
   const article = metaFor(url);
-  if (!url || !/^https?:\/\//i.test(url)) return { ok: false, reason: 'invalid_url', article };
+  if (!url || !/^https:\/\//i.test(url)) return { ok: false, reason: 'invalid_url', article };
   if (!hostAllowed(url)) return { ok: false, reason: 'source_not_allowed', article };
 
   const cached = db.prepare('SELECT title, byline, content_html, image_url, fetched_at FROM news_article_bodies WHERE url=?').get(url);

@@ -21,8 +21,9 @@ async function sendCode(email, code, purpose) {
   const text = `Your DOVECHEK ${purpose === 'reset' ? 'password reset' : 'confirmation'} code is: ${code}\nIt expires in 30 minutes. If you did not request this, ignore this email.`;
   if (transporter) {
     try { await transporter.sendMail({ from: FROM, to: email, subject, text }); return; }
-    catch (e) { console.error('[email] SMTP send failed, falling back to dev outbox:', e.message); }
+    catch (e) { console.error('[email] SMTP send failed:', e.message); if(process.env.DEV_MODE!=='1') return; }
   }
+  if (process.env.DEV_MODE !== '1') { console.error('[email] SMTP not configured; code not sent'); return; }
   console.log(`[email][dev] code for ${email} (${purpose}): ${code}`);
   outbox.push({ to: email, subject, text, code, purpose, at: new Date().toISOString() });
   if (outbox.length > 200) outbox.splice(0, outbox.length - 200);

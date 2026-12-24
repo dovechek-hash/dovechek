@@ -32,14 +32,17 @@ function lookupUserByToken(token) {
 function deleteSession(token) {
   if (token) db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sha256(token));
 }
-function genCode() { return String(Math.floor(100000 + Math.random() * 900000)); }
+function genCode() { return String(crypto.randomInt(100000, 1000000)); }
+function clientIp(req){ const cf=String(req.headers['cf-connecting-ip']||'').trim(); return cf||req.ip||req.socket?.remoteAddress||'unknown'; }
+function revokeSessions(userId){ db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId); }
 
 // In-memory rate limit: 5 attempts/min per IP+email (login/confirm).
 const attempts = new Map();
-function rateLimited(key) {
+function rateLimited(key, limit = 5, windowMs = 60_000) {
   const now = Date.now();
-  const list = (attempts.get(key) || []).filter(t => now - t < 60_000);
-  if (list.length >= 5) return true;
+  if (attempts.size > 10000) for (const [k,v] of attempts) if (!v.length || now-v[v.length-1]>windowMs) attempts.delete(k);
+  const list = (attempts.get(key) || []).filter(t => now - t < windowMs);
+  if (list.length >= limit) { attempts.set(key,list); return true; }
   list.push(now); attempts.set(key, list);
   return false;
 }
@@ -60,4 +63,4 @@ function requireNotRestricted(req, res, next) {
   if (req.user && req.user.restricted) return res.status(403).json({ error: 'account_restricted', detail: req.user.restriction_reason || 'Account is restricted.' });
   next();
 }
-module.exports = { hashPassword, verifyPassword, sha256, newToken, createSession, lookupUserByToken, deleteSession, genCode, rateLimited, requireAuth, requireRole, requireNotRestricted };
+module.exports = { hashPassword, verifyPassword, sha256, newToken, createSession, lookupUserByToken, deleteSession, genCode, rateLimited, clientIp, revokeSessions, requireAuth, requireRole, requireNotRestricted };

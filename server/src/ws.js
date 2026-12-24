@@ -8,16 +8,24 @@ const { db } = require('./db');
 const clients = new Map(); // userId -> Set<ws>
 
 function attach(server) {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 65536 });
   server.on('upgrade', (req, socket, head) => {
     let url;
     try { url = new URL(req.url, 'http://localhost'); } catch { socket.destroy(); return; }
     if (url.pathname !== '/ws') { socket.destroy(); return; }
+    const origin = String(req.headers.origin || '');
+    const allowedOrigin = !origin || /^https:\/\/(www\.)?dovechek\.com$/.test(origin)
+      || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+      || origin === 'capacitor://localhost' || origin === 'https://localhost';
+    if (!allowedOrigin) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
     const token = url.searchParams.get('token') || (req.headers.authorization || '').replace(/^Bearer /i, '');
     const user = lookupUserByToken(token);
     if (!user) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
+    if ((clients.get(user.id)?.size || 0) >= 5) { socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n'); socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      ws.userId = user.id;
+      ws.userId = user.id; ws.isAlive = true; ws.msgCount = 0; ws.msgWindow = Date.now();
+      ws.on('pong', () => { ws.isAlive = true; });
+      ws.on('message', () => { const now=Date.now(); if(now-ws.msgWindow>60000){ws.msgWindow=now;ws.msgCount=0;} if(++ws.msgCount>120) ws.close(1008,'rate limit'); });
       if (!clients.has(user.id)) clients.set(user.id, new Set());
       clients.get(user.id).add(ws);
       ws.send(JSON.stringify({ type: 'connected', userId: user.id }));
@@ -58,6 +66,13 @@ function attach(server) {
       broadcastAll(payload);
     } catch (e) { console.error('[ws] broadcast error:', e.message); }
   };
+  const heartbeat = setInterval(() => {
+    for (const set of clients.values()) for (const ws of set) {
+      if (!ws.isAlive) { try { ws.terminate(); } catch {} continue; }
+      ws.isAlive = false; try { ws.ping(); } catch {}
+    }
+  }, 30000);
+  if (heartbeat.unref) heartbeat.unref();
   return wss;
 }
 module.exports = { attach };

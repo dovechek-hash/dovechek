@@ -7,8 +7,22 @@ const http = require('http');
 const { startNewsRefresh } = require('./src/news');
 
 const app = express();
-app.use(express.json({ limit: '15mb' }));
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
+app.use((req,res,next)=>{
+  res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy','camera=(self), microphone=(self), geolocation=(self), payment=()');
+  res.setHeader('X-Frame-Options','DENY');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: data:; connect-src 'self' wss://www.dovechek.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; font-src 'self' data:; frame-src https://www.youtube.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
+  next();
+});
+// Route-sized JSON limits: only report creation carries photo data URLs.
+app.use('/api/auth', express.json({ limit: '16kb' }));
+app.use('/api/reports', express.json({ limit: '12mb' }));
+app.use('/api/admin/thumbnail-backfill', express.json({ limit: '3mb' }));
+app.use(express.json({ limit: '256kb' }));
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
@@ -64,7 +78,7 @@ require('./src/ws').attach(server);
 server.listen(PORT, () => {
   console.log(`DOVECHEK server listening on port ${PORT}`);
   console.log(`DEV_MODE=${process.env.DEV_MODE || '(unset)'} — dev outbox ${process.env.DEV_MODE === '1' ? 'ENABLED at /api/dev/outbox' : 'disabled'}`);
-  console.log(`SMTP ${process.env.SMTP_HOST ? 'configured (' + process.env.SMTP_HOST + ')' : 'not configured — codes go to console/dev outbox'}`);
+  console.log(`SMTP ${process.env.SMTP_HOST ? 'configured (' + process.env.SMTP_HOST + ')' : 'not configured — codes NOT sent (set SMTP; dev outbox only with DEV_MODE=1)'}`);
   // Safety news: first refresh shortly after boot, then every 30 minutes.
   startNewsRefresh();
 });

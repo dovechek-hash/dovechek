@@ -2,8 +2,8 @@
 // DovechekPush Capacitor plugin provides permission/token/tap events;
 // @capacitor/push-notifications is also honoured if ever present. In a
 // plain browser this module is a harmless no-op.
-import { api } from './api.js?v=20261223k';
-import { isAuthed } from './auth.js?v=20261223k';
+import { api } from './api.js?v=20261223s';
+import { isAuthed } from './auth.js?v=20261223s';
 
 let started = false;
 let lastToken = '';

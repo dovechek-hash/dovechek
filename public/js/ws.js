@@ -1,6 +1,6 @@
 // Shared WebSocket client for messages, call signalling and live updates.
 // REST polling fallbacks exist in each view; the socket is best-effort.
-import { getToken, API_BASE } from './api.js?v=20261223k';
+import { getToken } from './api.js?v=20261223s';
 
 let ws = null;
 const listeners = new Set();
@@ -10,7 +10,6 @@ export function onWsMessage(fn) { listeners.add(fn); return () => listeners.dele
 
 export function wsUrl() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  if (API_BASE) { const u = new URL(API_BASE, location.href); return (u.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + u.host + '/ws'; }
   return proto + '//' + location.host + '/ws';
 }
 

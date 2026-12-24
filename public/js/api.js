@@ -1,10 +1,10 @@
 // DOVECHEK API client — talks only to the contract in API-CONTRACT.md.
-// Same-origin by default; base can be overridden via ?api= for local dev only.
-const params = new URLSearchParams(location.search);
-export const API_BASE = params.get('api') || '';
+// Same-origin only. A ?api= override would send the bearer token to an
+// attacker-chosen host, so it was removed Dec 23 2026 security package.
+export const API_BASE = '';
 
-export { PINNED_COUNTRIES, COUNTRY_NAMES, SUGGESTED_CITIES } from './countries.js?v=20261223k';
-import { COUNTRY_NAMES } from './countries.js?v=20261223k';
+export { PINNED_COUNTRIES, COUNTRY_NAMES, SUGGESTED_CITIES } from './countries.js?v=20261223s';
+import { COUNTRY_NAMES } from './countries.js?v=20261223s';
 
 // <option> list for a country <select>: pinned countries first, then the
 // rest of the world alphabetically (COUNTRY_NAMES is already in that order).

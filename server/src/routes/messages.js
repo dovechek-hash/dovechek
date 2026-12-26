@@ -11,9 +11,12 @@ function isMember(conversationId, userId) {
 }
 // Push the other participant (never the sender) about a new message.
 function notifyNewMessage(conversationId, senderId, preview) {
-  const other = db.prepare(`SELECT user_id FROM conversation_participants
-    WHERE conversation_id=? AND user_id<>? LIMIT 1`).get(conversationId, senderId);
+  const other = db.prepare(`SELECT p.user_id, u.message_alerts FROM conversation_participants p
+    JOIN users u ON u.id=p.user_id
+    WHERE p.conversation_id=? AND p.user_id<>? LIMIT 1`).get(conversationId, senderId);
   if (!other) return;
+  // Settings: message alerts off = no message push (calls always ring).
+  if (other.message_alerts === 0) return;
   const username = usernameFor(senderId);
   push.notifyUser(other.user_id, {
     title: username ? '@' + username : 'DOVECHEK',
@@ -26,8 +29,12 @@ function convoView(c, meId) {
   const other = db.prepare(`SELECT u.* FROM conversation_participants p JOIN users u ON u.id=p.user_id
     WHERE p.conversation_id=? AND p.user_id<>? LIMIT 1`).get(c.id, meId);
   const last = db.prepare('SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1').get(c.id);
-  const unread = db.prepare(`SELECT COUNT(*) n FROM messages
-    WHERE conversation_id=? AND sender_id<>? AND read_at IS NULL`).get(c.id, meId).n;
+  // Unread for ME: sender-visible receipt unstamped AND newer than my own
+  // private read position (so badges clear even with read receipts off).
+  const unread = db.prepare(`SELECT COUNT(*) n FROM messages m
+    WHERE m.conversation_id=? AND m.sender_id<>? AND m.read_at IS NULL
+    AND m.created_at > COALESCE((SELECT last_read_at FROM conversation_participants
+      WHERE conversation_id=? AND user_id=?), '')`).get(c.id, meId, c.id, meId).n;
   return { id: c.id, otherUser: other ? publicUser(other) : null,
     lastMessage: last ? { id: last.id, text: last.text || (last.attachment_id ? attachmentLabel(last.attachment_id) : ''), senderId: last.sender_id, createdAt: last.created_at, readAt: last.read_at || null } : null,
     unreadCount: unread,
@@ -40,6 +47,12 @@ function convoView(c, meId) {
 // is the fallback). Returns { readAt, marked } — marked 0 = nothing new.
 function markRead(conversationId, readerId) {
   const now = new Date().toISOString();
+  // Always advance the reader's private read position (their unread badge).
+  db.prepare('UPDATE conversation_participants SET last_read_at=? WHERE conversation_id=? AND user_id=?')
+    .run(now, conversationId, readerId);
+  // Settings: read receipts off = sender never sees the read stamp.
+  const reader = db.prepare('SELECT read_receipts FROM users WHERE id=?').get(readerId);
+  if (reader && reader.read_receipts === 0) return { readAt: now, marked: 0 };
   const r = db.prepare(`UPDATE messages SET read_at=?
     WHERE conversation_id=? AND sender_id<>? AND read_at IS NULL`)
     .run(now, conversationId, readerId);

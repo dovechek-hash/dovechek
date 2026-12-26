@@ -3,8 +3,8 @@
 // attacker-chosen host, so it was removed Dec 23 2026 security package.
 export const API_BASE = '';
 
-export { PINNED_COUNTRIES, COUNTRY_NAMES, SUGGESTED_CITIES } from './countries.js?v=20261223s';
-import { COUNTRY_NAMES } from './countries.js?v=20261223s';
+export { PINNED_COUNTRIES, COUNTRY_NAMES, SUGGESTED_CITIES } from './countries.js?v=20261226a';
+import { COUNTRY_NAMES } from './countries.js?v=20261226a';
 
 // <option> list for a country <select>: pinned countries first, then the
 // rest of the world alphabetically (COUNTRY_NAMES is already in that order).

@@ -1,17 +1,18 @@
 // Hash router for the DOVECHEK SPA.
-import { renderHome } from './views/home.js?v=20261223s';
-import { renderMap } from './views/map.js?v=20261223s';
-import { renderReport, renderReportDetail } from './views/report.js?v=20261223s';
-import { renderAlerts } from './views/alerts.js?v=20261223s';
-import { renderProfile } from './views/profile.js?v=20261223s';
-import { renderMessages, renderConversation } from './views/messages.js?v=20261223s';
-import { renderCall } from './views/calls.js?v=20261223s';
-import { renderLive } from './views/live.js?v=20261223s';
-import { renderNewsReader } from './views/newsReader.js?v=20261223s';
-import { renderArchive } from './views/archive.js?v=20261223s';
-import { renderAuth } from './views/authView.js?v=20261223s';
-import { renderLegal } from './views/legal.js?v=20261223s';
-import { renderAdmin } from './views/admin.js?v=20261223s';
+import { renderHome } from './views/home.js?v=20261226a';
+import { renderMap } from './views/map.js?v=20261226a';
+import { renderReport, renderReportDetail } from './views/report.js?v=20261226a';
+import { renderAlerts } from './views/alerts.js?v=20261226a';
+import { renderProfile } from './views/profile.js?v=20261226a';
+import { renderSettings } from './views/settings.js?v=20261226a';
+import { renderMessages, renderConversation } from './views/messages.js?v=20261226a';
+import { renderCall } from './views/calls.js?v=20261226a';
+import { renderLive } from './views/live.js?v=20261226a';
+import { renderNewsReader } from './views/newsReader.js?v=20261226a';
+import { renderArchive } from './views/archive.js?v=20261226a';
+import { renderAuth } from './views/authView.js?v=20261226a';
+import { renderLegal } from './views/legal.js?v=20261226a';
+import { renderAdmin } from './views/admin.js?v=20261226a';
 
 const routes = [
   { re: /^#\/home\/?$/, fn: renderHome, tab: 'home' },
@@ -21,6 +22,7 @@ const routes = [
   { re: /^#\/report\/?$/, fn: renderReport, tab: 'report' },
   { re: /^#\/alerts\/?$/, fn: renderAlerts, tab: 'alerts' },
   { re: /^#\/profile\/?$/, fn: renderProfile, tab: 'profile' },
+  { re: /^#\/settings\/?$/, fn: renderSettings, tab: 'profile' },
   { re: /^#\/messages\/calls$/, fn: (el) => renderMessages(el, 'calls'), tab: 'messages' },
   { re: /^#\/messages\/([^/]+)$/, fn: (el, m) => renderConversation(el, m[1]), tab: 'messages' },
   { re: /^#\/messages\/?$/, fn: renderMessages, tab: 'messages' },

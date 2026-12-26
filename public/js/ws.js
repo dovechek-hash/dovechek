@@ -1,6 +1,6 @@
 // Shared WebSocket client for messages, call signalling and live updates.
 // REST polling fallbacks exist in each view; the socket is best-effort.
-import { getToken } from './api.js?v=20261223s';
+import { getToken } from './api.js?v=20261226a';
 
 let ws = null;
 const listeners = new Set();

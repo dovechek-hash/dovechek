@@ -240,6 +240,20 @@ db.exec(`CREATE TABLE IF NOT EXISTS device_tokens (
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_device_tokens_user ON device_tokens(user_id)');
 
+// Settings migration (Dec 26, 2026): per-user preferences + deletion stamp.
+// read_receipts / message_alerts default ON (1) so existing behaviour is
+// unchanged until a user turns them off in Settings. deleted_at marks an
+// anonymised tombstone account (see routes/settings.js delete-account).
+const _userCols2 = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
+if (!_userCols2.includes('read_receipts')) db.exec('ALTER TABLE users ADD COLUMN read_receipts INTEGER NOT NULL DEFAULT 1');
+if (!_userCols2.includes('message_alerts')) db.exec('ALTER TABLE users ADD COLUMN message_alerts INTEGER NOT NULL DEFAULT 1');
+if (!_userCols2.includes('deleted_at')) db.exec('ALTER TABLE users ADD COLUMN deleted_at TEXT');
+// Private per-participant read position, so a user's own unread badge
+// still clears when they open a thread even with read receipts OFF
+// (messages.read_at — the sender-visible receipt — stays unstamped then).
+const _partCols = db.prepare('PRAGMA table_info(conversation_participants)').all().map(c => c.name);
+if (!_partCols.includes('last_read_at')) db.exec('ALTER TABLE conversation_participants ADD COLUMN last_read_at TEXT');
+
 function rowToReport(r) {
   if (!r) return null;
   const author = db.prepare('SELECT username FROM users WHERE id=?').get(r.author_id);
@@ -285,7 +299,8 @@ function publicUser(u) {
 // requesting user's own responses (/me, register, confirm, login, reset).
 function ownUser(u) {
   if (!u) return null;
-  return { ...publicUser(u), name: u.name };
+  return { ...publicUser(u), name: u.name,
+    settings: { readReceipts: u.read_receipts !== 0, messageAlerts: u.message_alerts !== 0 } };
 }
 function usernameFor(userId) {
   const row = db.prepare('SELECT username FROM users WHERE id=?').get(userId);

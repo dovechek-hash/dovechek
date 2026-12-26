@@ -1,8 +1,8 @@
 // Profile view: own profile, edit, sign out; links to messages, live and admin.
-import { api, countryOptions, esc, timeAgo } from '../api.js?v=20261223s';
-import { currentUser, isAuthed, isModPlus, isAdmin, logout, refreshMe, friendlyError } from '../auth.js?v=20261223s';
-import { toast } from '../app.js?v=20261223s';
-import { navigate } from '../router.js?v=20261223s';
+import { api, countryOptions, esc, timeAgo } from '../api.js?v=20261226a';
+import { currentUser, isAuthed, isModPlus, isAdmin, logout, refreshMe, friendlyError } from '../auth.js?v=20261226a';
+import { toast } from '../app.js?v=20261226a';
+import { navigate } from '../router.js?v=20261226a';
 
 export async function renderProfile(el) {
   if (!isAuthed()) {
@@ -31,6 +31,7 @@ export async function renderProfile(el) {
           <dt>Member since</dt><dd>${u.createdAt ? timeAgo(u.createdAt) : '—'}</dd>
         </dl>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <a class="btn btn-outline btn-sm" href="#/settings">⚙ Settings</a>
           <a class="btn btn-outline btn-sm" href="#/messages">Messages</a>
           <a class="btn btn-outline btn-sm" href="#/live">Live incidents</a>
           ${isModPlus(u) ? '<a class="btn btn-outline btn-sm" href="#/admin">Moderation &amp; admin</a>' : ''}

@@ -42,10 +42,10 @@ export const PRIVACY_HTML = `
 <p>We do not share your data with advertisers or data brokers.</p>
 
 <h2>6. Data retention</h2>
-<p>We keep your account information while your account is active. Reports remain visible while they are relevant to community safety; rejected or removed reports are retained in a limited moderation record for accountability. If you delete your account, we will remove your profile and email address and anonymise your public reports (your name is removed) within 30 days, unless we must retain limited records for legal or safety reasons. Moderation log entries are retained for accountability.</p>
+<p>We keep your account information while your account is active. Reports remain visible while they are relevant to community safety; rejected or removed reports are retained in a limited moderation record for accountability. You can delete your account at any time in Settings. When you do, we remove your profile and email address and anonymise your public reports (your name is removed) straight away, unless we must retain limited records for legal or safety reasons. Moderation log entries are retained for accountability.</p>
 
 <h2>7. Your rights and choices</h2>
-<p>Depending on where you live, you may have the right to access, correct or delete your personal information, to ask for a copy of it, or to object to or restrict certain processing. You can edit your name, biography, country and city in your profile at any time. To request access, correction or deletion of your account, contact us using the details in Section 11. We will respond within 30 days. You can also sign out at any time and stop using the Service.</p>
+<p>Depending on where you live, you may have the right to access, correct or delete your personal information, to ask for a copy of it, or to object to or restrict certain processing. You can edit your name, biography, country and city in your profile at any time. You can delete your account yourself in Settings at any time. To request access or correction, contact us using the details in Section 11. We will respond within 30 days. You can also sign out at any time and stop using the Service.</p>
 
 <h2>8. Children</h2>
 <p>The Service is not intended for children under 16. We do not knowingly collect personal information from children under 16. If you believe a child has provided us with personal information, contact us and we will delete it.</p>
@@ -109,7 +109,7 @@ export const TERMS_HTML = `
 <p>You agree to indemnify and hold harmless DOVECHEK and its operators from any claims, losses or expenses (including reasonable legal fees) arising from Your Content or your breach of these Terms.</p>
 
 <h2>11. Termination</h2>
-<p>You may delete your account at any time by contacting us; your profile and email address will be removed and your public reports anonymised as described in our Privacy Policy. We may suspend or terminate your account if you breach these Terms, or if we discontinue the Service. Sections 4, 6, 9 and 10 survive termination.</p>
+<p>You may delete your account at any time in Settings (or by contacting us); your profile and email address will be removed and your public reports anonymised as described in our Privacy Policy. We may suspend or terminate your account if you breach these Terms, or if we discontinue the Service. Sections 4, 6, 9 and 10 survive termination.</p>
 
 <h2>12. Changes to these Terms</h2>
 <p>We may update these Terms from time to time. We will post the updated Terms on this page and update the "Last updated" date, and notify you in the app or by email if the changes are significant. Continued use of the Service after a change means you accept the updated Terms.</p>

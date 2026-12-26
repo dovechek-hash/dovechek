@@ -406,3 +406,13 @@ body.img-viewer-open{overflow:hidden}
 .img-viewer{position:fixed;inset:0;z-index:2000;background:#000;touch-action:none;overscroll-behavior:contain}
 .img-viewer-img{position:absolute;left:50%;top:50%;max-width:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;will-change:transform}
 .img-viewer-close{position:absolute;top:max(12px,env(safe-area-inset-top));right:14px;z-index:2;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;font-size:26px;line-height:1;cursor:pointer}
+
+/* ---------- Settings (Dec 26, 2026) ---------- */
+.setting-row{display:flex;gap:14px;align-items:flex-start;justify-content:space-between;padding:6px 0}
+.switch{position:relative;flex-shrink:0;display:inline-block;width:52px;height:30px;margin-top:2px}
+.switch input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.switch-track{position:absolute;inset:0;border-radius:999px;background:#cbd5e1;transition:background .18s;pointer-events:none}
+.switch-track::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25);transition:transform .18s}
+.switch input:checked + .switch-track{background:var(--accent)}
+.switch input:checked + .switch-track::after{transform:translateX(22px)}
+.switch input:focus-visible + .switch-track{outline:2px solid var(--accent);outline-offset:2px}

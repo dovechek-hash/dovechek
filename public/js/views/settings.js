@@ -2,11 +2,11 @@
 // (read receipts), notifications (message alerts), legal links, delete
 // account, sign out. Every toggle is real — it saves to the server and
 // the server honours it (messages.js). Call alerts always ring.
-import { api, esc, timeAgo, setToken, setUser } from '../api.js?v=20261226a';
-import { currentUser, isAuthed, logout, refreshMe, friendlyError } from '../auth.js?v=20261226a';
-import { toast } from '../app.js?v=20261226a';
-import { navigate } from '../router.js?v=20261226a';
-import { attachPasswordToggle } from '../passwordToggle.js?v=20261226a';
+import { api, esc, timeAgo, setToken, setUser } from '../api.js?v=20261226b';
+import { currentUser, isAuthed, logout, refreshMe, friendlyError } from '../auth.js?v=20261226b';
+import { toast } from '../app.js?v=20261226b';
+import { navigate } from '../router.js?v=20261226b';
+import { attachPasswordToggle } from '../passwordToggle.js?v=20261226b';
 
 export async function renderSettings(el) {
   if (!isAuthed()) {
@@ -71,6 +71,7 @@ export async function renderSettings(el) {
           <a class="btn btn-outline btn-sm" href="legal/terms.html">Terms</a>
           <a class="btn btn-outline btn-sm" href="legal/child-safety.html">Child safety</a>
           <a class="btn btn-outline btn-sm" href="legal/about.html">About</a>
+          <a class="btn btn-outline btn-sm" href="legal/delete-account.html">Delete account page</a>
         </p>
       </section>
 

@@ -3,9 +3,9 @@
 // The body HTML comes from the server already sanitized (allowlist), so it
 // is inserted as-is. When the publisher does not allow in-app reading the
 // server answers ok:false and this view falls back to the original link.
-import { api, esc, timeAgo } from '../api.js?v=20261226a';
-import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261226a';
-import { toast } from '../app.js?v=20261226a';
+import { api, esc, timeAgo } from '../api.js?v=20261226b';
+import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261226b';
+import { toast } from '../app.js?v=20261226b';
 
 function articleUrl() {
   const m = (location.hash || '').match(/[?&]url=([^&]+)/);

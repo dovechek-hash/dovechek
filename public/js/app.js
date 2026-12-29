@@ -1,13 +1,13 @@
 // DOVECHEK app bootstrap: top bar, alerts badge, incoming-call listener, toasts.
-import { initRouter, navigate, route } from './router.js?v=20261226b';
-import { currentUser, isAuthed, logout, refreshMe } from './auth.js?v=20261226b';
-import { api } from './api.js?v=20261226b';
-import { connectWs, disconnectWs, onWsMessage } from './ws.js?v=20261226b';
-import { createInactivityWatcher } from './inactivity.js?v=20261226b';
-import { startRingtone, stopTones } from './ringtone.js?v=20261226b';
-import { initPush, unregisterPushToken } from './push.js?v=20261226b';
+import { initRouter, navigate, route } from './router.js?v=20261229a';
+import { currentUser, isAuthed, logout, refreshMe } from './auth.js?v=20261229a';
+import { api } from './api.js?v=20261229a';
+import { connectWs, disconnectWs, onWsMessage } from './ws.js?v=20261229a';
+import { createInactivityWatcher } from './inactivity.js?v=20261229a';
+import { startRingtone, stopTones } from './ringtone.js?v=20261229a';
+import { initPush, unregisterPushToken } from './push.js?v=20261229a';
 
-// Auto-logout after 5 minutes with no interaction (click, tap, keypress,
+// Auto-logout after 30 minutes with no interaction (click, tap, keypress,
 // scroll). Runs only while signed in; the auth listener below starts/stops it.
 const inactivity = createInactivityWatcher({
   onTimeout: async () => {
@@ -128,7 +128,7 @@ window.addEventListener('pageshow', () => inactivity.poke());
 window.addEventListener('focus', () => inactivity.poke());
 
 // Inactivity window is tunable server-side (INACTIVITY_MINUTES env on
-// Render, default 5). Fetch once at boot; failure keeps the 5-minute default.
+// Render, default 30). Fetch once at boot; failure keeps the 30-minute default.
 fetch('/api/config').then(r => r.ok ? r.json() : null).then(cfg => {
   const mins = Number(cfg && cfg.inactivityMinutes);
   if (mins > 0) inactivity.setTimeoutMs(mins * 60 * 1000);

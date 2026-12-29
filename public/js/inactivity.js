@@ -1,10 +1,10 @@
 // Inactivity auto-logout: when a signed-in user has no interaction for
-// INACTIVITY_LIMIT_MS (5 minutes), the session is ended and the user is sent
+// INACTIVITY_LIMIT_MS (30 minutes), the session is ended and the user is sent
 // to the sign-in page. Any interaction resets the timer.
 //
 // The watcher is a small factory so the timing logic can be unit-tested with
 // fake timers/listeners; in the app it runs against window/setTimeout.
-export const INACTIVITY_LIMIT_MS = 5 * 60 * 1000;
+export const INACTIVITY_LIMIT_MS = 30 * 60 * 1000;
 
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'input', 'touchstart', 'scroll', 'wheel'];
 

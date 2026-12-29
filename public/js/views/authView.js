@@ -1,8 +1,8 @@
 // Auth screens: sign up (email-code confirmation), sign in, forgot/reset.
-import { register, confirm, login, forgot, resetPassword, friendlyError } from '../auth.js?v=20261226b';
-import { navigate } from '../router.js?v=20261226b';
-import { toast } from '../app.js?v=20261226b';
-import { attachPasswordToggle } from '../passwordToggle.js?v=20261226b';
+import { register, confirm, login, forgot, resetPassword, friendlyError } from '../auth.js?v=20261229a';
+import { navigate } from '../router.js?v=20261229a';
+import { toast } from '../app.js?v=20261229a';
+import { attachPasswordToggle } from '../passwordToggle.js?v=20261229a';
 
 let mode = 'signin'; // signin | signup | confirm | forgot | reset
 let pendingEmail = '';
@@ -19,7 +19,7 @@ export async function renderAuth(el) {
     <div id="auth-error" class="error-box hidden"></div>
     <div id="auth-success" class="success-box hidden"></div>
     <div id="auth-body"></div>
-    <p class="small muted" style="margin-top:16px;text-align:center">By creating an account you agree to the <a href="#/terms">Terms of Service</a> and <a href="#/privacy">Privacy Policy</a>.</p>
+    <p class="small muted" id="auth-footer" style="margin-top:16px;text-align:center">By creating an account you agree to the <a href="#/terms">Terms of Service</a> and <a href="#/privacy">Privacy Policy</a>.</p>
   </div>`;
 
   const body = el.querySelector('#auth-body');
@@ -34,6 +34,7 @@ export async function renderAuth(el) {
     el.querySelector('#tab-signin').classList.toggle('active', m === 'signin');
     el.querySelector('#tab-signup').classList.toggle('active', m === 'signup' || m === 'confirm');
     clearMsg();
+    el.querySelector('#auth-footer').classList.toggle('hidden', m === 'forgot' || m === 'reset');
     if (m === 'signin') {
       el.querySelector('#auth-title').textContent = 'Welcome back';
       el.querySelector('#auth-sub').textContent = 'Sign in to report, message and get alerts.';
@@ -51,12 +52,12 @@ export async function renderAuth(el) {
       bindConfirm();
     } else if (m === 'forgot') {
       el.querySelector('#auth-title').textContent = 'Reset your password';
-      el.querySelector('#auth-sub').textContent = 'Enter your email and we will send a reset code.';
+      el.querySelector('#auth-sub').textContent = 'Enter your account email and we will send a reset code. It expires in 30 minutes.';
       body.innerHTML = forgotHtml();
       bindForgot();
     } else if (m === 'reset') {
       el.querySelector('#auth-title').textContent = 'Enter your reset code';
-      el.querySelector('#auth-sub').textContent = 'Enter the code sent to ' + pendingEmail + ' and choose a new password.';
+      el.querySelector('#auth-sub').textContent = 'Enter the code sent to ' + pendingEmail + ' and choose a new password. The code expires in 30 minutes — check your Spam or Junk folder if it does not arrive in a few minutes.';
       body.innerHTML = resetHtml();
       bindReset();
     }
@@ -64,7 +65,7 @@ export async function renderAuth(el) {
 
   function signinHtml() { return `
     <form id="f-signin">
-      <div class="field"><label for="si-email">Email</label><input id="si-email" type="email" required autocomplete="email" placeholder="you@example.com"></div>
+      <div class="field"><label for="si-email">Email</label><input id="si-email" type="email" required autocomplete="email" placeholder="you@example.com"><p class="hint">Use your full email address — not your username.</p></div>
       <div class="field"><label for="si-pass">Password</label><input id="si-pass" type="password" required autocomplete="current-password" placeholder="Your password"></div>
       <button class="btn btn-primary btn-block" type="submit">Sign in</button>
     </form>
@@ -86,7 +87,7 @@ export async function renderAuth(el) {
     <p style="text-align:center;margin-top:12px" class="small muted">No code yet? Check your spam folder, then <a href="#" id="link-resend">go back and create the account again</a> to receive a new code.</p>`; }
   function forgotHtml() { return `
     <form id="f-forgot">
-      <div class="field"><label for="fo-email">Email</label><input id="fo-email" type="email" required autocomplete="email" placeholder="you@example.com"></div>
+      <div class="field"><label for="fo-email">Email</label><input id="fo-email" type="email" required autocomplete="email" placeholder="you@example.com"><p class="hint">Use the full email address you signed up with — not your username. If the code does not arrive in a few minutes, check your Spam or Junk folder.</p></div>
       <button class="btn btn-primary btn-block" type="submit">Send reset code</button>
     </form>
     <p style="text-align:center;margin-top:12px"><a href="#" id="link-back-signin">Back to sign in</a></p>`; }
@@ -95,7 +96,9 @@ export async function renderAuth(el) {
       <div class="field"><label for="rs-code">Reset code</label><input id="rs-code" class="code-input" inputmode="numeric" maxlength="6" required placeholder="••••••" autocomplete="one-time-code"></div>
       <div class="field"><label for="rs-pass">New password</label><input id="rs-pass" type="password" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters"></div>
       <button class="btn btn-primary btn-block" type="submit">Reset password and sign in</button>
-    </form>`; }
+    </form>
+    <p style="text-align:center;margin-top:12px" class="small muted">No code yet? Check Spam/Junk, or <a href="#" id="link-resend-code">resend the code</a>.</p>
+    <p style="text-align:center" class="small muted"><a href="#" id="link-back-signin2">Back to sign in</a></p>`; }
 
   function bindSignin() {
     attachPasswordToggle(el.querySelector('#si-pass'));
@@ -172,8 +175,8 @@ export async function renderAuth(el) {
       try {
         await forgot(email);
         pendingEmail = email;
-        showOk('If an account exists for that email, a reset code has been sent. It expires in 30 minutes.');
         setTab('reset');
+        showOk('If an account exists for that email, a reset code has been sent. It expires in 30 minutes — check your Spam or Junk folder if it does not arrive in a few minutes.');
       } catch (err) { showError(friendlyError(err)); }
     });
     el.querySelector('#link-back-signin').addEventListener('click', (e) => { e.preventDefault(); setTab('signin'); });
@@ -190,6 +193,27 @@ export async function renderAuth(el) {
         toast('Password reset — you are signed in.');
         navigate('#/home');
       } catch (err) { showError(friendlyError(err)); }
+    });
+    el.querySelector('#link-back-signin2').addEventListener('click', (e) => { e.preventDefault(); setTab('signin'); });
+    el.querySelector('#link-resend-code').addEventListener('click', async (e) => {
+      e.preventDefault();
+      const link = e.currentTarget;
+      if (link.dataset.busy) return;
+      link.dataset.busy = '1';
+      const original = link.textContent;
+      link.textContent = 'Sending…';
+      try {
+        await forgot(pendingEmail);
+        showOk('A new reset code has been sent to ' + pendingEmail + '. It expires in 30 minutes — check your Spam or Junk folder if it does not arrive in a few minutes. Only the newest code works.');
+      } catch (err) { showError(friendlyError(err)); }
+      // Brief cooldown so the link cannot be tapped repeatedly.
+      let secs = 30;
+      link.textContent = 'Resend code (' + secs + 's)';
+      const timer = setInterval(() => {
+        secs -= 1;
+        if (secs <= 0) { clearInterval(timer); delete link.dataset.busy; link.textContent = original; }
+        else link.textContent = 'Resend code (' + secs + 's)';
+      }, 1000);
     });
   }
 

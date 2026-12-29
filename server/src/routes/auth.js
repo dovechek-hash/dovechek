@@ -13,6 +13,13 @@ const router = express.Router();
 // To re-enable confirmation later, set REQUIRE_EMAIL_CONFIRMATION=1 in the
 // Render environment and redeploy/restart — no code change needed.
 // Password-reset codes are unaffected and always work.
+// Auth-event logging (2026-12-29): one line per login/forgot/reset attempt
+// so "which user tried to log in recently?" can be answered from Render
+// logs. NEVER log passwords, codes, tokens or IP addresses.
+function logAuth(event, outcome, email, username, reason) {
+  const clean = (v) => String(v == null ? '' : v).replace(/[^\w@.+-]/g, '_').slice(0, 120);
+  console.log(`[auth] event=${event} outcome=${outcome} email=${clean(String(email || '').toLowerCase()) || '-'} username=${clean(username) || '-'} reason=${reason}`);
+}
 function requireEmailConfirmation() {
   return /^(1|true|yes)$/i.test(String(process.env.REQUIRE_EMAIL_CONFIRMATION || '').trim());
 }
@@ -83,18 +90,19 @@ router.post('/confirm', async (req, res) => {
 router.post('/login', (req, res) => {
   const { password } = req.body || {};
   const email = String((req.body || {}).email || '').trim();
-  if (!email || !password) return res.status(400).json({ error: 'missing_fields' });
-  if (rateLimited(`${clientIp(req)}:${String(email).toLowerCase()}:login`)) return res.status(429).json({ error: 'too_many_attempts' });
+  if (!email || !password) { logAuth('login', 'failure', email, '', 'missing_fields'); return res.status(400).json({ error: 'missing_fields' }); }
+  if (rateLimited(`${clientIp(req)}:${String(email).toLowerCase()}:login`)) { logAuth('login', 'failure', email, '', 'rate_limited'); return res.status(429).json({ error: 'too_many_attempts' }); }
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(email).toLowerCase());
-  if (!user || !verifyPassword(password, user.password_hash)) return res.status(401).json({ error: 'invalid_credentials', detail: 'Email or password is incorrect. Check both and try again.' });
+  if (!user || !verifyPassword(password, user.password_hash)) { logAuth('login', 'failure', email, user ? user.username : '', user ? 'invalid_credentials' : 'no_such_account'); return res.status(401).json({ error: 'invalid_credentials', detail: 'Email or password is incorrect. Check both and try again.' }); }
   if (!user.confirmed) {
-    if (requireEmailConfirmation()) return res.status(403).json({ error: 'account_unconfirmed', requiresConfirmation: true });
+    if (requireEmailConfirmation()) { logAuth('login', 'failure', email, user.username, 'unconfirmed'); return res.status(403).json({ error: 'account_unconfirmed', requiresConfirmation: true }); }
     // Confirmation paused: let accounts stuck unconfirmed sign in, and mark
     // them confirmed so re-enabling confirmation later doesn't lock them out.
     db.prepare('UPDATE users SET confirmed=1 WHERE id=?').run(user.id);
     user.confirmed = 1;
   }
   const token = createSession(user.id);
+  logAuth('login', 'success', email, user.username, 'ok');
   res.json({ token, user: ownUser(user) });
 });
 
@@ -104,24 +112,27 @@ router.post('/forgot', async (req, res) => {
   const email=String((req.body||{}).email||'').trim().toLowerCase();
   // Always 200 — never reveal whether the account exists or is rate limited.
   const limited=rateLimited(`${clientIp(req)}:${email}:forgot`,3,900000)||rateLimited(`${email}:forgot-email`,5,3600000);
+  let forgotUser = null;
   if (email && !limited) {
-    const user = db.prepare('SELECT id FROM users WHERE email=?').get(String(email).toLowerCase());
-    if (user) { const code = issueCode(email, 'reset'); await sendCode(email, code, 'reset'); }
+    forgotUser = db.prepare('SELECT id, username FROM users WHERE email=?').get(String(email).toLowerCase());
+    if (forgotUser) { const code = issueCode(email, 'reset'); await sendCode(email, code, 'reset'); }
   }
+  logAuth('forgot', limited ? 'failure' : 'success', email, forgotUser ? forgotUser.username : '', limited ? 'rate_limited' : (forgotUser ? 'code_sent' : 'no_such_account'));
   res.json({ ok: true });
 });
 
 router.post('/reset', async (req, res) => {
   const { code, newPassword } = req.body || {}; const email=String((req.body||{}).email||'').trim().toLowerCase();
-  if (rateLimited(`${clientIp(req)}:${email}:reset`,10,900000)) return res.status(429).json({error:'too_many_attempts'});
-  if (!email || !code || !newPassword) return res.status(400).json({ error: 'missing_fields' });
-  if (String(newPassword).length < 8) return res.status(400).json({ error: 'password_too_short' });
+  if (rateLimited(`${clientIp(req)}:${email}:reset`,10,900000)) { logAuth('reset', 'failure', email, '', 'rate_limited'); return res.status(429).json({error:'too_many_attempts'}); }
+  if (!email || !code || !newPassword) { logAuth('reset', 'failure', email, '', 'missing_fields'); return res.status(400).json({ error: 'missing_fields' }); }
+  if (String(newPassword).length < 8) { logAuth('reset', 'failure', email, '', 'password_too_short'); return res.status(400).json({ error: 'password_too_short' }); }
   const user = db.prepare('SELECT * FROM users WHERE email=?').get(String(email).toLowerCase());
-  if (!user) return res.status(400).json({ error: 'invalid_code' });
-  if (!validCode(email, code, 'reset')) return res.status(400).json({ error: 'invalid_code' });
+  if (!user) { logAuth('reset', 'failure', email, '', 'no_such_account'); return res.status(400).json({ error: 'invalid_code' }); }
+  if (!validCode(email, code, 'reset')) { logAuth('reset', 'failure', email, user.username, 'invalid_code'); return res.status(400).json({ error: 'invalid_code' }); }
   db.prepare('UPDATE users SET password_hash=?, confirmed=1 WHERE id=?').run(hashPassword(newPassword), user.id);
   revokeSessions(user.id);
   const token = createSession(user.id);
+  logAuth('reset', 'success', email, user.username, 'ok');
   res.json({ token, user: ownUser({ ...user, confirmed: 1 }) });
 });
 

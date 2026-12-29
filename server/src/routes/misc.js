@@ -11,10 +11,11 @@ const { getOutbox } = require('../email');
 const router = express.Router();
 
 // Public client config. INACTIVITY_MINUTES (Render env) tunes the client's
-// inactivity auto-logout window; default 5 minutes as originally requested.
+// inactivity auto-logout window; default 30 minutes (lengthened 2026-12-29 —
+// 5 minutes felt like login failure to users).
 router.get('/config', (req, res) => {
   const mins = Number(process.env.INACTIVITY_MINUTES);
-  res.json({ inactivityMinutes: mins > 0 ? mins : 5 });
+  res.json({ inactivityMinutes: mins > 0 ? mins : 30 });
 });
 
 // Live reporting (real-time text threads + comments; live *video* is out of scope)

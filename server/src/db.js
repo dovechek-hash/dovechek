@@ -240,6 +240,19 @@ db.exec(`CREATE TABLE IF NOT EXISTS device_tokens (
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_device_tokens_user ON device_tokens(user_id)');
 
+// LGBT Safety migration (Jan 1, 2027): reports.lgbt is a section tag,
+// separate from the incident category — a report keeps its true category
+// (crime, war, health, other...) and can also appear in LGBT Safety.
+// Default 0: no existing report is tagged automatically. Only a
+// moderator/admin can set or clear it (routes/core.js), so nobody is
+// outed by a keyword sweep or by another member's report.
+// Run-on-start, no-op once the column exists.
+const _reportCols2 = db.prepare('PRAGMA table_info(reports)').all().map(c => c.name);
+if (!_reportCols2.includes('lgbt')) {
+  db.exec('ALTER TABLE reports ADD COLUMN lgbt INTEGER NOT NULL DEFAULT 0');
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_reports_lgbt ON reports(lgbt, verification, created_at DESC)');
+
 // Settings migration (Dec 26, 2026): per-user preferences + deletion stamp.
 // read_receipts / message_alerts default ON (1) so existing behaviour is
 // unchanged until a user turns them off in Settings. deleted_at marks an
@@ -260,8 +273,8 @@ function rowToReport(r) {
   const commentCount = db.prepare('SELECT COUNT(*) c FROM report_comments WHERE report_id=?').get(r.id).c;
   const confirmCount = db.prepare('SELECT COUNT(*) c FROM report_confirms WHERE report_id=?').get(r.id).c;
   const photos = safeJson(r.photos, []);
-  const { thumbnail, ...rest } = r;
-  return { ...rest, authorId: r.author_id, authorUsername: author ? (author.username || '') : '',
+  const { thumbnail, lgbt, ...rest } = r;
+  return { ...rest, lgbt: !!lgbt, authorId: r.author_id, authorUsername: author ? (author.username || '') : '',
     commentCount, confirmCount, createdAt: r.created_at, updatedAt: r.updated_at,
     photos, photoCount: photos.length,
     thumbnailUrl: thumbnail ? `/api/reports/${r.id}/thumbnail` : null,
@@ -277,15 +290,15 @@ function rowToReportLight(r) {
   const author = db.prepare('SELECT username FROM users WHERE id=?').get(r.author_id);
   const commentCount = db.prepare('SELECT COUNT(*) c FROM report_comments WHERE report_id=?').get(r.id).c;
   const confirmCount = db.prepare('SELECT COUNT(*) c FROM report_confirms WHERE report_id=?').get(r.id).c;
-  const { thumbnail, photos, photo_count, ...rest } = r;
-  return { ...rest, authorId: r.author_id, authorUsername: author ? (author.username || '') : '',
+  const { thumbnail, photos, photo_count, lgbt, ...rest } = r;
+  return { ...rest, lgbt: !!lgbt, authorId: r.author_id, authorUsername: author ? (author.username || '') : '',
     commentCount, confirmCount, createdAt: r.created_at, updatedAt: r.updated_at,
     photos: [], photoCount: photo_count || 0,
     thumbnailUrl: thumbnail ? `/api/reports/${r.id}/thumbnail` : null,
     location: { lat: r.lat, lng: r.lng, address: r.address || '' } };
 }
 // Columns for list queries: everything except the photos blob.
-const REPORT_LIST_COLUMNS = `id, author_id, title, category, description, country, city,
+const REPORT_LIST_COLUMNS = `id, author_id, title, category, lgbt, description, country, city,
   lat, lng, address, severity, verification, thumbnail, created_at, updated_at,
   COALESCE(json_array_length(photos), 0) AS photo_count`;
 function safeJson(s, fallback) { try { return JSON.parse(s); } catch { return fallback; } }

@@ -93,11 +93,22 @@ router.get('/countries', (req, res) => res.json({ countries: COUNTRY_NAMES.map(c
 // --- Reports ---
 router.post('/reports', requireAuth, requireNotRestricted, (req, res) => {
   if (rateLimited(`${req.user.id}:report-create`,20,3600000)) return res.status(429).json({error:'too_many_attempts'});
-  const { title, category, description, country, city, location, severity, photos, thumbnail } = req.body || {};
+  const { title, category, description, country, city, location, severity, photos, thumbnail, lgbt } = req.body || {};
   if (String(title||'').length>160||String(description||'').length>5000) return res.status(400).json({error:'field_too_long'});
   if (!title || !category) return res.status(400).json({ error: 'missing_fields', detail: 'title and category are required' });
   if (!CATEGORIES.includes(category)) return res.status(400).json({ error: 'invalid_category' });
   if (severity && !SEVERITIES.includes(severity)) return res.status(400).json({ error: 'invalid_severity' });
+  // LGBT Safety tag (Jan 1, 2027): separate from category. Only a
+  // moderator/admin (e.g. the @dovecheknews desk) may set it at creation,
+  // so a report can never out someone into the section without review.
+  // Community reports are tagged later by a moderator if appropriate.
+  if (lgbt !== undefined && ![true, false, 1, 0].includes(lgbt)) {
+    return res.status(400).json({ error: 'invalid_lgbt', detail: 'LGBT Safety tag must be true or false.' });
+  }
+  const lgbtTag = (lgbt === true || lgbt === 1) ? 1 : 0;
+  if (lgbtTag && req.user.role !== 'moderator' && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'forbidden', detail: 'Only moderators can add a report to LGBT Safety. A moderator can tag it during review.' });
+  }
   const normCountry = normalizeCountry(country);
   if (normCountry === null) return res.status(400).json({ error: 'invalid_country', detail: 'Please choose a country from the list.' });
   const normCity = normalizeCity(city);
@@ -108,8 +119,8 @@ router.post('/reports', requireAuth, requireNotRestricted, (req, res) => {
   if (thumb === null) return res.status(400).json({ error: 'invalid_thumbnail', detail: 'Thumbnail must be a small image data URL' });
   const loc = location || {};
   const id = crypto.randomUUID(), now = new Date().toISOString();
-  db.prepare(`INSERT INTO reports (id,author_id,title,category,description,country,city,lat,lng,address,severity,verification,photos,thumbnail,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.user.id, String(title).trim(), category, String(description || ''),
+  db.prepare(`INSERT INTO reports (id,author_id,title,category,lgbt,description,country,city,lat,lng,address,severity,verification,photos,thumbnail,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, req.user.id, String(title).trim(), category, lgbtTag, String(description || ''),
     normCountry, normCity, (isFinite(loc.lat)&&Math.abs(loc.lat)<=90)?loc.lat:null, (isFinite(loc.lng)&&Math.abs(loc.lng)<=180)?loc.lng:null, String(loc.address||'').slice(0,300),
     severity || 'medium', 'pending', JSON.stringify(ph), ph.length ? thumb : '', now, now);
   const report = rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(id));
@@ -118,12 +129,26 @@ router.post('/reports', requireAuth, requireNotRestricted, (req, res) => {
 });
 
 router.get('/reports', (req, res) => {
-  const { country, category, status, q } = req.query;
+  const { country, city, category, status, q } = req.query;
   const limit = Math.min(Math.max(parseInt(req.query.limit || '20', 10) || 20, 1), 100);
   const offset = Math.max(parseInt(req.query.offset || '0', 10) || 0, 0);
   const where = [], params = [];
   if (country) { where.push('LOWER(country)=LOWER(?)'); params.push(normalizeCountry(country) || country); }
+  if (city) {
+    const normCity = normalizeCity(city);
+    if (normCity === null) return res.status(400).json({ error: 'invalid_city', detail: 'City must be 80 characters or fewer.' });
+    if (normCity) { where.push('LOWER(city)=LOWER(?)'); params.push(normCity); }
+  }
   if (category) { where.push('category=?'); params.push(category); }
+  // LGBT Safety section filter: ?lgbt=1 returns only tagged reports.
+  // The verified-only rule below still applies to the public list, so a
+  // tagged pending report never appears in the section before review.
+  if (req.query.lgbt !== undefined) {
+    if (!['1', 'true'].includes(String(req.query.lgbt).toLowerCase())) {
+      return res.status(400).json({ error: 'invalid_lgbt_filter', detail: 'Use lgbt=1 to show the LGBT Safety section.' });
+    }
+    where.push('lgbt=1');
+  }
   const me = optionalUser(req);
   const isMod = me && (me.role==='moderator'||me.role==='admin');
   if (req.query.mine==='1') {
@@ -264,6 +289,24 @@ router.patch('/reports/:id/category', requireAuth, requireRole('moderator', 'adm
   db.prepare('UPDATE reports SET category=?, updated_at=? WHERE id=?').run(category, now, r.id);
   logModeration(req.user.id, 'recategorize', 'report', r.id, `${r.category} -> ${category}`);
   if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_recategorized', reportId: r.id, category });
+  res.json({ report: rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(r.id)) });
+});
+
+// Moderators/admins can add/remove the LGBT Safety tag on a report.
+// This is also the backfill path for older reports: tag them one by one
+// after review — never by keyword sweep (outing/misclassification risk).
+router.patch('/reports/:id/lgbt', requireAuth, requireRole('moderator', 'admin'), (req, res) => {
+  const r = db.prepare('SELECT * FROM reports WHERE id=?').get(req.params.id);
+  if (!r) return res.status(404).json({ error: 'not_found' });
+  const { lgbt } = req.body || {};
+  if (![true, false, 1, 0].includes(lgbt)) {
+    return res.status(400).json({ error: 'invalid_lgbt', detail: 'Choose whether this report belongs in LGBT Safety (true) or not (false).' });
+  }
+  const tag = (lgbt === true || lgbt === 1) ? 1 : 0;
+  const now = new Date().toISOString();
+  db.prepare('UPDATE reports SET lgbt=?, updated_at=? WHERE id=?').run(tag, now, r.id);
+  logModeration(req.user.id, tag ? 'lgbt_tag' : 'lgbt_untag', 'report', r.id, tag ? 'Added to LGBT Safety' : 'Removed from LGBT Safety');
+  if (global.__dovechekBroadcast) global.__dovechekBroadcast({ type: 'report_lgbt_tagged', reportId: r.id, lgbt: !!tag });
   res.json({ report: rowToReport(db.prepare('SELECT * FROM reports WHERE id=?').get(r.id)) });
 });
 

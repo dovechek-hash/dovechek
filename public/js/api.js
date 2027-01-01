@@ -84,7 +84,7 @@ export function reportCard(r) {
   return `<article class="report-card" style="cursor:pointer" onclick="location.hash='#/report/${esc(r.id)}'">
     <h3><a href="${href}">${esc(r.title)}</a></h3>
     <div class="report-meta">${loc ? esc(loc) + ' · ' : ''}${timeAgo(r.createdAt)}${r.authorUsername ? ' · by @' + esc(r.authorUsername) : ''}</div>
-    <div style="margin-bottom:6px"><span class="tag tag-cat">${esc(r.category)}</span>${severityTag(r.severity)}${statusTag(r.verification)}</div>
+    <div style="margin-bottom:6px"><span class="tag tag-cat">${esc(r.category)}</span>${r.lgbt ? '<span class="tag tag-cat">LGBT Safety</span>' : ''}${severityTag(r.severity)}${statusTag(r.verification)}</div>
     ${photos}
     <p class="report-desc">${esc(r.description || '')}</p>
     <div class="report-meta"><a href="${href}">✓ ${r.confirmCount || 0} confirmed · ${r.commentCount || 0} comments</a> · <a href="${href}">View report &rarr;</a></div>

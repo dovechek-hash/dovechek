@@ -1,7 +1,7 @@
 // Hash router for the DOVECHEK SPA.
-import { renderHome } from './views/home.js?v=20261229a';
+import { renderHome } from './views/home.js?v=20270101a';
 import { renderMap } from './views/map.js?v=20261229a';
-import { renderReport, renderReportDetail } from './views/report.js?v=20261229a';
+import { renderReport, renderReportDetail } from './views/report.js?v=20270101a';
 import { renderAlerts } from './views/alerts.js?v=20261229a';
 import { renderProfile } from './views/profile.js?v=20261229a';
 import { renderSettings } from './views/settings.js?v=20261229a';
@@ -9,7 +9,8 @@ import { renderMessages, renderConversation } from './views/messages.js?v=202612
 import { renderCall } from './views/calls.js?v=20261229a';
 import { renderLive } from './views/live.js?v=20261229a';
 import { renderNewsReader } from './views/newsReader.js?v=20261229a';
-import { renderArchive } from './views/archive.js?v=20261229a';
+import { renderArchive } from './views/archive.js?v=20270101a';
+import { renderLgbtSafety } from './views/lgbtSafety.js?v=20270101a';
 import { renderAuth } from './views/authView.js?v=20261229a';
 import { renderLegal } from './views/legal.js?v=20261229a';
 import { renderAdmin } from './views/admin.js?v=20261229a';
@@ -30,6 +31,8 @@ const routes = [
   { re: /^#\/live\/?$/, fn: renderLive, tab: null },
   { re: /^#\/news\/read$/, fn: (el) => renderNewsReader(el), tab: 'home' },
   { re: /^#\/archive\/?$/, fn: renderArchive, tab: 'home' },
+  { re: /^#\/lgbt\/?$/, fn: renderLgbtSafety, tab: 'home' },
+  { re: /^#\/lgbt-safety\/?$/, fn: renderLgbtSafety, tab: 'home' },
   { re: /^#\/auth\/?$/, fn: renderAuth, tab: null },
   { re: /^#\/privacy\/?$/, fn: (el) => renderLegal(el, 'privacy'), tab: null },
   { re: /^#\/terms\/?$/, fn: (el) => renderLegal(el, 'terms'), tab: null },

@@ -3,6 +3,13 @@
 // calls, profile, alerts, admin) is never measured. Automatic page_view
 // is disabled; page views are sent manually for allowlisted public routes
 // with sanitised paths (no report IDs, no query strings, no hash).
+//
+// LGBT Safety privacy (Jan 1, 2027): the #/lgbt section is NOT measured
+// and the Google tag is not even loaded while a visitor is only on that
+// section. The tag script loads lazily, on the first allowlisted public
+// page view/event — so landing directly on LGBT Safety sends nothing to
+// Google. Navigating from a measured page into LGBT Safety sends no
+// page_view for it, and events are refused while on that route.
 (function () {
   var TAG_ID = 'GTM-P4J5XV2H';
   var script = document.currentScript;
@@ -14,21 +21,32 @@
   function gtag() { window.dataLayer.push(arguments); }
   window.gtag = window.gtag || gtag;
 
-  var s = document.createElement('script');
-  s.async = true;
-  s.src = 'https://www.googletagmanager.com/gtag/js?id=' + TAG_ID;
-  document.head.appendChild(s);
+  var tagLoaded = false;
+  function loadTag() {
+    if (tagLoaded) return;
+    tagLoaded = true;
+    var s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://www.googletagmanager.com/gtag/js?id=' + TAG_ID;
+    document.head.appendChild(s);
+    gtag('js', new Date());
+    gtag('config', TAG_ID, {
+      send_page_view: false,
+      anonymize_ip: true,
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false,
+      page_location: location.origin + location.pathname
+    });
+  }
 
-  gtag('js', new Date());
-  gtag('config', TAG_ID, {
-    send_page_view: false,
-    anonymize_ip: true,
-    allow_google_signals: false,
-    allow_ad_personalization_signals: false,
-    page_location: location.origin + location.pathname
-  });
+  function onLgbtRoute() {
+    var h = (location.hash || '').split('?')[0];
+    return h === '#/lgbt' || h === '#/lgbt/' || h === '#/lgbt-safety' || h === '#/lgbt-safety/';
+  }
 
   function pageView(path, title) {
+    if (!path || onLgbtRoute()) return;
+    loadTag();
     gtag('event', 'page_view', {
       page_path: path,
       page_title: title || document.title,
@@ -37,6 +55,8 @@
   }
 
   function trackEvent(name, params) {
+    if (onLgbtRoute()) return;
+    loadTag();
     var p = params || {};
     p.page_location = location.origin + location.pathname;
     gtag('event', name, p);
@@ -44,7 +64,8 @@
 
   // Allowlisted public SPA hash routes -> generic measured path.
   // Everything else (auth, report form, messages, calls, profile,
-  // alerts, admin, live, unknown) returns null and is not measured.
+  // alerts, admin, live, LGBT Safety, unknown) returns null and is
+  // not measured.
   function publicPathForHash(hash) {
     var h = (hash || '').split('?')[0];
     if (h === '' || h === '#' || h === '#/' || h === '#/home' || h === '#/home/') return '/home';

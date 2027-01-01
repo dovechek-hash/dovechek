@@ -1,5 +1,5 @@
 // DOVECHEK app bootstrap: top bar, alerts badge, incoming-call listener, toasts.
-import { initRouter, navigate, route } from './router.js?v=20261229a';
+import { initRouter, navigate, route } from './router.js?v=20270101a';
 import { currentUser, isAuthed, logout, refreshMe } from './auth.js?v=20261229a';
 import { api } from './api.js?v=20261229a';
 import { connectWs, disconnectWs, onWsMessage } from './ws.js?v=20261229a';

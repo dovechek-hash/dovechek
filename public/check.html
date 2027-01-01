@@ -19,7 +19,7 @@
 <meta name="twitter:description" content="See the latest verified reports, DOVECHEK News updates and agency safety news for a place before you travel.">
 <meta name="twitter:image" content="https://www.dovechek.com/og-image.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%2310233F'/%3E%3Cpath d='M14 36c8-2 12-8 14-14 1-3 4-5 7-4l9 3c2 1 2 3 0 4l-6 3c2 6-1 12-7 14-6 2-13 0-17-6z' fill='%23fff'/%3E%3Ccircle cx='36' cy='24' r='1.8' fill='%2310233F'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/css/app.css?v=20261226b">
+<link rel="stylesheet" href="/css/app.css?v=20270101a">
 <style>
   .check-hero{background:linear-gradient(135deg,#10233F 0%,#16355f 60%,#0d3a3a 100%);color:#fff;border-radius:16px;padding:28px 22px;margin-bottom:18px}
   .check-hero h1{color:#fff;margin-bottom:6px}
@@ -32,7 +32,7 @@
   .check-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
   .check-actions .btn{border:0}
 </style>
-<script src="/js/analytics.js?v=20261226b" data-page="/check" data-title="Safety Check"></script>
+<script src="/js/analytics.js?v=20270101a" data-page="/check" data-title="Safety Check"></script>
 </head>
 <body>
 <header class="topbar">
@@ -50,6 +50,7 @@
     <div class="check-actions">
       <button type="button" class="btn btn-primary" id="share-btn">Share this check</button>
       <a class="btn btn-ghost" href="/#/report">Report something</a>
+      <a class="btn btn-ghost" id="lgbt-safety-link" href="/#/lgbt">LGBT Safety updates</a>
     </div>
   </section>
 
@@ -89,7 +90,7 @@
     <div id="news-list"><p class="muted">Loading news…</p></div>
   </section>
 
-  <p class="footer-note">DOVECHEK is a community safety platform. Reports are community-submitted and verified by moderators before they appear here. <a href="/legal/about.html">About DOVECHEK</a> · <a href="/#/archive">Archive</a> · <a href="/legal/privacy.html">Privacy Policy</a> · <a href="/legal/terms.html">Terms of Service</a></p>
+  <p class="footer-note">DOVECHEK is a community safety platform. Reports are community-submitted and verified by moderators before they appear here. <a href="/legal/about.html">About DOVECHEK</a> · <a href="/#/archive">Archive</a> · <a href="/#/lgbt">LGBT Safety</a> · <a href="/legal/privacy.html">Privacy Policy</a> · <a href="/legal/terms.html">Terms of Service</a></p>
 </main>
 
 <script>
@@ -158,6 +159,13 @@
     document.title = (country ? 'Safety Check: ' + label + ' — DOVECHEK' : 'Safety Check — DOVECHEK') + ' | Check Before You Go';
     document.getElementById('reports-heading').textContent = 'Latest verified reports' + (country ? ' — ' + label : '');
     syncUrl(country, city);
+    var lgbtLink = document.getElementById('lgbt-safety-link');
+    if (lgbtLink) {
+      var lq = new URLSearchParams();
+      if (country) lq.set('country', country);
+      if (city) lq.set('city', city);
+      lgbtLink.href = '/#/lgbt' + (lq.toString() ? '?' + lq.toString() : '');
+    }
     if (country && window.dovechekAnalytics) window.dovechekAnalytics.event('safety_check_view', { country: country, city: city || '(whole country)' });
     ['reports-list', 'updates-list', 'news-list'].forEach(function (id) {
       document.getElementById(id).innerHTML = '<p class="muted">Loading…</p>';

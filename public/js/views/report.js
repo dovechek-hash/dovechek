@@ -1,8 +1,8 @@
 // Report view: submit a report (up to 4 photos as base64), route safety checker,
 // nearby emergency services, and the single-report detail page.
-import { api, countryOptions, SUGGESTED_CITIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo, resizeImageDataUrl, makeThumbnail } from '../api.js?v=20261226b';
+import { api, countryOptions, SUGGESTED_CITIES, CATEGORIES, SEVERITIES, EMERGENCY_FALLBACK, esc, fmtDate, severityTag, statusTag, timeAgo, resizeImageDataUrl, makeThumbnail } from '../api.js?v=20270101a';
 import { isAuthed, currentUser, isModPlus, friendlyError } from '../auth.js?v=20261226b';
-import { toast } from '../app.js?v=20261226b';
+import { toast } from '../app.js?v=20270101a';
 import { openImageViewer } from '../imageViewer.js?v=20261226b';
 
 const MAX_PHOTO_BYTES = 12 * 1024 * 1024; // originals are shrunk to ~1600px before upload; server cap stays ~2 MB each
@@ -53,6 +53,11 @@ export async function renderReport(el) {
           <input id="r-photos" type="file" accept="image/*" multiple>
           <p class="hint">Photos help moderators verify your report. Only share photos you have the right to share — do not include faces of people who have not consented, or graphic content.</p>
           <div class="photo-grid" id="photo-preview"></div></div>
+        ${isModPlus() ? `<div class="field"><label style="display:flex;gap:8px;align-items:flex-start;font-weight:normal">
+          <input type="checkbox" id="r-lgbt" style="margin-top:3px">
+          <span><strong>Moderator: add to LGBT Safety</strong><br>
+          <span class="hint">Tick only when the LGBT angle is central and verified by a named source. The report keeps its category above. Never include names, photos or exact private locations that could identify or endanger private individuals.</span></span>
+        </label></div>` : ''}
         <button class="btn btn-primary btn-block" type="submit" id="submit-btn">Submit report</button>
       </form>
 
@@ -174,6 +179,7 @@ export async function renderReport(el) {
         description, country, city,
         location: { lat: Number.isFinite(lat) ? lat : null, lng: Number.isFinite(lng) ? lng : null, address: addressInput.value.trim() },
         severity: el.querySelector('#r-severity').value,
+        lgbt: !!(el.querySelector('#r-lgbt') && el.querySelector('#r-lgbt').checked),
         photos,
         thumbnail: photos.length ? await makeThumbnail(photos[0]) : '',
       } });
@@ -223,7 +229,7 @@ export async function renderReportDetail(el, id) {
     <div class="card" style="margin-top:12px">
       <h1>${esc(r.title)}</h1>
       <div class="report-meta">${loc ? esc(loc) + ' · ' : ''}${fmtDate(r.createdAt)}</div>
-      <div style="margin:10px 0"><span class="tag tag-cat" id="report-category-tag">${esc(r.category)}</span>${severityTag(r.severity)}${statusTag(r.verification)}</div>
+      <div style="margin:10px 0"><span class="tag tag-cat" id="report-category-tag">${esc(r.category)}</span><span class="tag tag-cat ${r.lgbt ? '' : 'hidden'}" id="report-lgbt-tag">LGBT Safety</span>${severityTag(r.severity)}${statusTag(r.verification)}</div>
       <p class="report-desc">${esc(r.description || '')}</p>
       ${r.location?.address ? `<p class="small muted">Location: ${esc(r.location.address)}${r.location.lat != null ? ` (${r.location.lat}, ${r.location.lng})` : ''}</p>` : ''}
       ${Array.isArray(r.photos) && r.photos.length ? `<div class="photo-grid">${r.photos.map((p, i) => `<div class="photo-thumb"><img class="report-photo" data-photo="${i}" src="${esc(p)}" alt="Report photo ${i + 1}"></div>`).join('')}</div>` : ''}
@@ -239,6 +245,18 @@ export async function renderReportDetail(el, id) {
           <button class="btn btn-outline btn-sm" type="button" id="mod-category-btn">Change category</button>
           <span class="small muted" id="mod-category-status"></span>
         </div>
+      </div>` : ''}
+      ${isModPlus() ? `<div id="mod-lgbt-box" style="margin-top:18px">
+        <label for="mod-lgbt-select"><strong>Moderator: LGBT Safety section</strong></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+          <select id="mod-lgbt-select">
+            <option value="false"${r.lgbt ? '' : ' selected'}>Not in LGBT Safety</option>
+            <option value="true"${r.lgbt ? ' selected' : ''}>In LGBT Safety</option>
+          </select>
+          <button class="btn btn-outline btn-sm" type="button" id="mod-lgbt-btn">Save LGBT Safety setting</button>
+          <span class="small muted" id="mod-lgbt-status"></span>
+        </div>
+        <p class="hint">Tag only when the LGBT angle is central and verified. This is also how older reports are added — one by one, after review.</p>
       </div>` : ''}
       ${isModPlus() ? `<div id="mod-location-box" style="margin-top:18px">
         <label for="mod-country-select"><strong>Moderator: correct location</strong></label>
@@ -300,6 +318,29 @@ export async function renderReportDetail(el, id) {
         status.textContent = friendlyError(err);
         toast(friendlyError(err));
       } finally { modCatBtn.disabled = false; }
+    });
+  }
+  // Moderator/admin only: add/remove this report from LGBT Safety.
+  const modLgbtBtn = el.querySelector('#mod-lgbt-btn');
+  if (modLgbtBtn) {
+    modLgbtBtn.addEventListener('click', async () => {
+      const sel = el.querySelector('#mod-lgbt-select');
+      const status = el.querySelector('#mod-lgbt-status');
+      const lgbt = sel.value === 'true';
+      if (lgbt === !!r.lgbt) { status.textContent = lgbt ? 'Already in LGBT Safety.' : 'Already not in LGBT Safety.'; return; }
+      modLgbtBtn.disabled = true;
+      status.textContent = 'Saving…';
+      try {
+        const data = await api(`/api/reports/${encodeURIComponent(id)}/lgbt`, { method: 'PATCH', body: { lgbt } });
+        r.lgbt = !!(data.report && data.report.lgbt);
+        const tag = el.querySelector('#report-lgbt-tag');
+        if (tag) tag.classList.toggle('hidden', !r.lgbt);
+        status.textContent = r.lgbt ? 'Added to LGBT Safety.' : 'Removed from LGBT Safety.';
+        toast(status.textContent);
+      } catch (err) {
+        status.textContent = friendlyError(err);
+        toast(friendlyError(err));
+      } finally { modLgbtBtn.disabled = false; }
     });
   }
   // Moderator/admin only: correct this report's country/city.

@@ -1,7 +1,7 @@
 // Archive view: every verified DOVECHEK update and every stored agency
 // story, searchable by word/place and filterable by category (DOVECHEK tab)
 // or publisher (Agency tab). Public — no login needed.
-import { api, CATEGORIES, esc, reportCard } from '../api.js?v=20261226b';
+import { api, CATEGORIES, esc, reportCard } from '../api.js?v=20270101a';
 
 const PAGE = 20;
 const NEWS_SOURCES_FALLBACK = ['CBC', 'Global News', 'BBC', 'Premium Times', 'Vanguard', 'Channels TV', 'NPR'];
@@ -19,7 +19,7 @@ export async function renderArchive(el) {
   el.innerHTML = `
     <section class="section">
       <h2>Archive</h2>
-      <p class="muted">Every verified DOVECHEK update and agency story we have received — search by word or place, or filter by category and publisher. Nothing here is deleted.</p>
+      <p class="muted">Every verified DOVECHEK update and agency story we have received — search by word or place, or filter by category and publisher. Nothing here is deleted. Looking for updates concerning LGBT people? Open the <a href="#/lgbt">LGBT Safety section</a> — no account needed, and visits there are not measured with analytics.</p>
       <div class="archive-tabs" role="tablist">
         <button type="button" class="archive-tab" data-tab="dovechek" role="tab">DOVECHEK News</button>
         <button type="button" class="archive-tab" data-tab="agency" role="tab">Agency News</button>

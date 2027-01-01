@@ -2,8 +2,8 @@
 // (category filters), safety news (source + country filters).
 // Layout mirrors the in-Muse Space prototype: live first, then browse,
 // then the feed.
-import { api, PINNED_COUNTRIES, countryOptions, SUGGESTED_CITIES, CATEGORIES, esc, reportCard, emptyReports, timeAgo } from '../api.js?v=20261226b';
-import { toast } from '../app.js?v=20261226b';
+import { api, PINNED_COUNTRIES, countryOptions, SUGGESTED_CITIES, CATEGORIES, esc, reportCard, emptyReports, timeAgo } from '../api.js?v=20270101a';
+import { toast } from '../app.js?v=20270101a';
 
 const NEWS_SOURCES_FALLBACK = [
   { name: 'CBC', country: 'Canada' }, { name: 'Global News', country: 'Canada' },
@@ -24,6 +24,7 @@ export async function renderHome(el) {
       <a class="btn btn-primary" href="#/map">Open the Safety Map</a>
       <a class="btn btn-ghost" href="/check">Safety Check a place</a>
       <a class="btn btn-ghost" href="#/report">Report something</a>
+      <a class="btn btn-ghost" href="#/lgbt">LGBT Safety</a>
     </section>
 
     <section class="section">
@@ -33,6 +34,14 @@ export async function renderHome(el) {
       </div>
       <p class="muted">Members reporting incidents as they happen.</p>
       <div id="live-now-list" style="margin-top:14px"><p class="muted">Checking live incidents…</p></div>
+    </section>
+
+    <section class="section">
+      <div class="card">
+        <h2 style="margin-top:0">LGBT Safety</h2>
+        <p class="muted">Verified updates concerning LGBT people — laws, raids, hate attacks, court decisions and travel warnings — by country and city. No account needed to read, and visits to that section are not measured with analytics.</p>
+        <a class="btn btn-navy" href="#/lgbt">Open LGBT Safety</a>
+      </div>
     </section>
 
     <section class="section">
